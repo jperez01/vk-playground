@@ -4,6 +4,8 @@
 
 #include <vk_types.h>
 
+#include <algorithm>
+#include <array>
 #include <map>
 #include <utility>
 #include <string>
@@ -37,6 +39,16 @@ struct ComputeEffect {
 	ComputePushConstants data;
 };
 
+// A maximal run of consecutive draw slots sharing pipeline and index buffer, submitted as one indirect call.
+// Opaque runs are compacted by the culling shader (countIndex selects their visible-record counter);
+// transparent runs keep their slots and are drawn in place so back-to-front order survives.
+struct GpuDrawRun {
+    const RenderObject* first; // representative surface for state binding
+    uint32_t start;            // first slot / record of the run
+    uint32_t length;           // records in the run
+    uint32_t countIndex;       // run counter index, or GPU_CULL_IN_PLACE
+};
+
 struct FrameData {
 	VkSemaphore swapchainSemaphore;
 	uint64_t frameTimelineValue {0};
@@ -49,6 +61,14 @@ struct FrameData {
     // The CPU writes everything except instanceCount; the culling shader writes that every dispatch.
     // Safe to rewrite after beginFrame waits on frameTimelineValue.
     AllocatedBuffer indirectBuffer;
+    // Compacted visible records of opaque runs (GPU-written, drawn with indirect count); same capacity as indirectBuffer.
+    AllocatedBuffer compactedBuffer;
+    // One uint per compacted run: visible records the shader wrote. Host-zeroed before every dispatch.
+    AllocatedBuffer runCountBuffer;
+    // GPUObjectData per drawn surface (storage buffer, binding 2 of globalDescriptor), indexed by draw-order slot.
+    // Safe to rewrite after beginFrame waits on frameTimelineValue; rebound on growth.
+    AllocatedBuffer objectBuffer;
+    uint32_t objectCapacity { 0 };
     uint32_t indirectCapacity { 0 };
     // GPUCullStats written by the culling shader; host-readable, zeroed before every dispatch.
     AllocatedBuffer cullStatsBuffer;
@@ -64,11 +84,49 @@ constexpr unsigned int FRAME_OVERLAP = 2;
 constexpr uint32_t MAX_GLOBAL_TEXTURES = 1000;
 
 
+// Fixed-size window of the most recent samples; mean and max are over the stored samples only.
+struct RollingStat {
+    static constexpr size_t windowSize = 256;
+
+    void reset() { count = 0; next = 0; }
+    void push(float value)
+    {
+        samples[next] = value;
+        next = (next + 1) % windowSize;
+        if (count < windowSize) count++;
+    }
+    uint32_t sampleCount() const { return static_cast<uint32_t>(count); }
+    float mean() const
+    {
+        if (count == 0) return 0.f;
+        float sum = 0.f;
+        for (size_t i = 0; i < count; i++) sum += samples[i];
+        return sum / static_cast<float>(count);
+    }
+    float max() const
+    {
+        float m = 0.f;
+        for (size_t i = 0; i < count; i++) m = std::max(m, samples[i]);
+        return m;
+    }
+
+private:
+    std::array<float, windowSize> samples {};
+    size_t count { 0 };
+    size_t next { 0 };
+};
+
 struct EngineStats {
     float frametime;
     int triangleCount;
     int drawcallCount;
     float geometryRecordTime;
+    // Rolling mean/max of geometryRecordTime over the last RollingStat::windowSize frames in the current mode.
+    float geometryRecordTimeAvg { 0.f };
+    float geometryRecordTimeMax { 0.f };
+    // vkCmdDraw* calls recorded this frame (distinct from drawcallCount, which counts visible surfaces).
+    uint32_t apiDrawCalls { 0 };
+    uint32_t geometryRecordSamples { 0 };
     uint32_t candidateSurfaces { 0 };
     uint32_t culledSurfaces { 0 };
 };
@@ -147,6 +205,10 @@ public:
     // GPU frustum culling (View > GPU culling): replaces the CPU visibility/sort path with drawGeometryGpuCulled.
     // A compute pass writes instanceCount (0/1) for every candidate; frustumCullingEnabled is ignored.
     bool useGpuCulling { false };
+    // Rolling window of total CPU geometry recording time (visibility work + draws) for the active culling mode.
+    // Cleared when the mode changes so a window never mixes modes.
+    RollingStat geometryRecordWindow;
+    int geometryRecordMode { -1 };
 
     // draw resources
     AllocatedImage drawImage;
@@ -202,6 +264,7 @@ public:
     // Ensures the current slot's indirect buffer holds at least `records` commands.
     // Replacing it defers destruction until the timeline retires earlier uses.
     void ensureIndirectCapacity(uint32_t records);
+    void ensureObjectCapacity(FrameData& frame, uint32_t records);
     uint32_t getCurrentFrameSlot() const { return frameNumber % FRAME_OVERLAP; }
 
     PFN_vkCmdPushDescriptorSetKHR vkCmdPushDescriptorSetKHR;
@@ -218,6 +281,8 @@ private:
     std::vector<std::pair<float, uint32_t>> transparentDraws;
     // Slots produced by prepareGpuCulling() this frame; 0 when GPU culling is off or nothing is a candidate.
     uint32_t gpuCullSlotCount { 0 };
+    std::vector<GpuDrawRun> gpuDrawRuns;
+    uint32_t gpuCompactedRunCount { 0 };
     uint32_t prepareGpuCulling();
     void recordGpuCullDispatch(VkCommandBuffer cmd, uint32_t slotCount);
     void writeSceneData();

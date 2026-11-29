@@ -147,18 +147,23 @@ struct GPUMeshBuffers {
     VkDeviceAddress vertexBufferAddress;
 };
 
-// push constants for our mesh object draws
-struct GPUDrawPushConstants {
+// Per-surface data read by the mesh vertex/fragment shaders. Mirrors ObjectData in shaders/basic.slang.
+// Indexed by the draw's firstInstance, which is the surface's slot in draw order.
+struct GPUObjectData {
     glm::mat4 worldMatrix;
     VkDeviceAddress vertexBuffer;
     VkDeviceAddress materialBuffer;
 };
+static_assert(sizeof(GPUObjectData) == 80, "must match the ObjectData stride in basic.slang");
 
 // GPU frustum culling data. Mirrored in shaders/frustum_cull_comp.slang; change both together.
 // One GPUCullObject per draw-surface slot; slot i describes the same surface as indirect record i.
+constexpr uint32_t GPU_CULL_IN_PLACE = 0xFFFFFFFFu;
 struct GPUCullObject {
-    glm::vec4 center;      // xyz: world-space box center; w unused
-    glm::vec4 halfExtents; // xyz: nonnegative world-space half-sizes; w unused
+    glm::vec3 center;      // world-space box center
+    uint32_t runIndex;     // compacted run (index into the run counters) or GPU_CULL_IN_PLACE
+    glm::vec3 halfExtents; // nonnegative world-space half-sizes
+    uint32_t runStart;     // first record of the slot's run in the compacted command buffer
 };
 static_assert(sizeof(GPUCullObject) == 32, "must match CullObject stride in frustum_cull_comp.slang");
 
