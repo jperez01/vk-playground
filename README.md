@@ -152,7 +152,7 @@ Swapchain recreation defers while minimized or when the drawable/surface extent 
 |---|---|
 | `W` `A` `S` `D` | Move at the configured camera speed (default 2 units/second) |
 | Right mouse drag | Look around in the central scene area |
-| **Camera → Move speed** | Adjust travel speed from 0.1 to 20 units/second; Ctrl+click the slider to enter a value |
+| **Camera → Move speed** | Adjust travel speed from 0.1 to 1000 units/second (logarithmic slider, for large models); Ctrl+click the slider to enter a value |
 | **File → Load** | Import a model (OBJ, FBX, glTF and others) |
 | **Scene** pane | Expand loaded scene hierarchies; select a node to attach its transform gizmo |
 | **Files / Inspector** pane | Select a loaded model to inspect its source path, format, and resource counts |

@@ -361,9 +361,9 @@ void Editor::handleUi(VulkanEngine* engine, Camera& camera)
         if (ImGui::BeginMenu("Camera")) {
             ImGui::TextDisabled("WASD movement speed");
             ImGui::SetNextItemWidth(220.f);
-            ImGui::SliderFloat("Move speed", &camera.movementSpeed, 0.1f, 20.f,
+            ImGui::SliderFloat("Move speed", &camera.movementSpeed, 0.1f, 1000.f,
                 "%.1f units/s", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ctrl+click to enter a speed.");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ctrl+click to enter a speed (up to 1000). Raise it for large models.");
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Gizmo")) {
