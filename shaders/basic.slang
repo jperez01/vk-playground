@@ -7,31 +7,35 @@ struct Vertex {
     float4 color;
 };
 
-struct constants {
+struct ObjectData {
     float4x4 modelMatrix;
     Vertex* vertexBuffer;
     GLTFMaterialData* material;
 };
-[[vk::push_constant]] ConstantBuffer<constants> PushConstants;
+// One entry per drawn surface, indexed by the draw's firstInstance (the surface's slot in draw order).
+[[vk::binding(2, 0)]] StructuredBuffer<ObjectData> objects;
 
 
 struct VertexOutput {
     [[vk::location(0)]] float3 outNormal;
     [[vk::location(1)]] float2 outTexCoords;
+    [[vk::location(2)]] nointerpolation uint outObjectIndex;
     float4 gl_Position : SV_Position;
 };
 
 [shader("vertex")]
-VertexOutput vertexMain(uint gl_VertexIndex : SV_VertexID) {
+VertexOutput vertexMain(uint gl_VertexIndex : SV_VertexID, uint objectIndex : SV_StartInstanceLocation) {
     VertexOutput output;
-    Vertex currentVertex = PushConstants.vertexBuffer[gl_VertexIndex];
+    ObjectData object = objects[objectIndex];
+    Vertex currentVertex = object.vertexBuffer[gl_VertexIndex];
 
     float4 initialPos = float4(currentVertex.position, 1.0f);
 
-    output.gl_Position = mul(mul(sceneData.viewproj, PushConstants.modelMatrix), initialPos);
-    output.outNormal = mul(PushConstants.modelMatrix, float4(currentVertex.normal, 0.0f)).xyz;
+    output.gl_Position = mul(mul(sceneData.viewproj, object.modelMatrix), initialPos);
+    output.outNormal = mul(object.modelMatrix, float4(currentVertex.normal, 0.0f)).xyz;
     output.outTexCoords = float2(currentVertex.uv_x, currentVertex.uv_y);
-    
+    output.outObjectIndex = objectIndex;
+
     return output;
 }
 
@@ -40,8 +44,9 @@ void fragmentMain(
     VertexOutput input,
     out float4 outFragColor : SV_Target0
 ) {
-    float3 color = globalTextures[PushConstants.material[0].colorTexID].Sample(input.outTexCoords).xyz;
-    float3 normal = globalTextures[PushConstants.material[0].metalRoughTexID].Sample(input.outTexCoords).xyz;
+    GLTFMaterialData* material = objects[input.outObjectIndex].material;
+    float3 color = globalTextures[material[0].colorTexID].Sample(input.outTexCoords).xyz;
+    float3 normal = globalTextures[material[0].metalRoughTexID].Sample(input.outTexCoords).xyz;
     float3 lightDir = -sceneData.sunlightDirection.xyz;
     float multiplier = dot(lightDir, normalize(input.outNormal));
 

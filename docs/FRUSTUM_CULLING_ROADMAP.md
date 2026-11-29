@@ -55,11 +55,11 @@ The previous engine-local sphere culling and plane extraction helpers have been 
 
 1. `prepareGpuCulling` builds unculled, sorted opaque and transparent lists, then walks them in draw order. Slot `s` is the `s`-th surface drawn: all opaque first, then transparent far to near. For each slot it writes world bounds (`computeWorldBounds`) into `cullBoundsBuffer` and a `VkDrawIndexedIndirectCommand` into `indirectBuffer`, both per frame slot, then flushes them.
 2. `recordGpuCullDispatch` pushes the six planes, dispatches `shaders/frustum_cull_comp.slang` (one thread per slot, workgroup size 64), then records one barrier from compute shader write to draw-indirect read and one to host read of the counters. It runs before `vkCmdBeginRendering` because a dispatch cannot be recorded inside a rendering instance.
-3. The shader writes `instanceCount = 0` or `1` for every slot on every dispatch and atomically counts visible draws and triangles.
-4. `drawGeometryGpuCulled` issues one `vkCmdDrawIndexedIndirect` per slot, reading record `s`. It does not re-sort; a mismatch between listed surfaces and slots aborts.
+3. For in-place (transparent) slots the shader writes `instanceCount = 0` or `1` every dispatch. For compacted (opaque) slots a visible surface copies its record into `compactedBuffer` at `runStart + atomicAdd(runCounts[run])`. Every visible surface also bumps the visible draw/triangle counters.
+4. `prepareGpuCulling` groups consecutive slots sharing pipeline and index buffer into `GpuDrawRun`s (opaque runs compacted, transparent runs in place). `drawGeometryGpuCulled` draws each opaque run with one `vkCmdDrawIndexedIndirectCount` (records from `compactedBuffer`, count from `runCountBuffer`, max count = run length) and each transparent run with one `vkCmdDrawIndexedIndirect` over its fixed slots. It does not re-sort; a mismatch between listed surfaces and slots aborts. See Milestone D for the object-data buffer and `firstInstance` object IDs it relies on.
 5. `collectGpuCullStats` publishes a frame slot's counters the next time that slot is used, after `beginFrame`'s timeline wait, so the read does not stall. The Stats window therefore shows the shader's visible draw and triangle counts two frames late. The CPU never learns per-surface decisions.
 
-The CPU **Frustum culling** toggle is ignored in this mode. The CPU/GPU layouts (`GPUCullObject`, `GPUCullPushConstants`, `GPUCullStats`) live in `shared/vk_types.h` with size assertions; the Slang structs must change with them. This version issues one call per candidate and is not a draw-call reduction.
+The CPU **Frustum culling** toggle is ignored in this mode. The CPU/GPU layouts (`GPUCullObject`, `GPUCullPushConstants`, `GPUCullStats`, `GPUObjectData`) live in `shared/vk_types.h` with size assertions; the Slang structs must change with them. Hidden surfaces still occupy a zero-instance record: draw submission is batched, but the GPU still walks every slot.
 
 ### Controls and diagnostics
 
@@ -115,11 +115,11 @@ A late surface change can still cause creation to defer after old resources were
 
 The old lifecycle error is not an allowed baseline. If it reappears, investigate it rather than suppressing it or describing that run as validation-clean.
 
-## 4. Milestone A: close the CPU correctness baseline
+## 4. Milestone A: CPU correctness baseline (closed by user decision, 2026-11-29)
 
-Do this before adding GPU-generated work.
+The user closed this milestone without completing the checklist below. The items were not exercised or recorded as passed; treat them as untested, not verified. GPU-path validation (Milestone C) still covers the Debug validation log and CPU/GPU comparison.
 
-### Work
+### Work (not completed; waived)
 
 - [ ] Review post-fix Debug stdout/stderr through normal shutdown.
 - [ ] With a stationary camera, compare culling enabled and disabled on a real scene: visible geometry should not disappear.
@@ -138,7 +138,7 @@ Finite nondegenerate camera projections are the current math contract. Infinite-
 
 Floating-point boundary behavior must be considered explicitly. If a tolerance becomes necessary, derive its scaling for unnormalized planes; do not add an arbitrary epsilon to hide an incorrect matrix or coordinate space.
 
-**At this milestone the CPU frustum-culling feature can be called complete.**
+**The CPU frustum-culling feature is considered complete by decision, not by the checklist above.**
 
 ## 5. Milestone B: CPU-generated indirect draws
 
@@ -174,8 +174,8 @@ Move only visibility decisions onto the GPU. Avoid compaction and GPU-generated 
 - [x] Add the same-queue dependency from compute shader write to draw-indirect command read.
 - [x] Vertex-shader storage-read dependency: not applicable, because compute writes only `instanceCount`, which vertex shaders do not read.
 - [x] Retain per-slot lifetime protection (per-slot buffers, `beginFrame` timeline wait).
-- [ ] Verify dispatch sizing and shader bounds checks for counts not divisible by the workgroup size: implemented (`ceil(n / 64)` groups, `slot >= objectCount` guard) but not specifically exercised with a recorded non-multiple count.
-- [ ] Compare GPU visibility decisions with the CPU reference: partial. Shader atomic counters are read back after the slot's existing timeline wait, with no extra stall, giving aggregate visible draws and triangles. No per-surface comparison and no recorded same-pose CPU/GPU count comparison exist.
+- [x] Verify dispatch sizing and shader bounds checks for counts not divisible by the workgroup size: `ceil(n / 64)` groups and `slot >= objectCount` guard; exercised with 457 candidates (457 mod 64 = 9) in the 2026-11-29 session.
+- [x] Compare GPU visibility decisions with the CPU reference: at one fixed pose on `structure_mat.glb`, CPU and GPU both reported 48 culled of 457 candidates (user-reported, 2026-11-29). Aggregate counts only; no per-surface comparison, and only one pose recorded.
 
 ### Critical edge cases
 
@@ -199,14 +199,14 @@ This stage turns a working GPU-culling path into a potential submission optimiza
 
 ### Work
 
-- [ ] Group draws only when pipeline, descriptor/material access strategy, and bound index-buffer state are compatible.
-- [ ] Replace per-draw object push constants with an appropriate GPU-readable object-data lookup before expecting many objects to share one draw call.
-- [ ] Choose an object-ID strategy deliberately: draw ID, instance index/first instance, or a visible-ID indirection. Define which index addresses which array.
-- [ ] Check and enable relevant device features/limits. Examples: `multiDrawIndirect` for multiple commands per call, `drawIndirectFirstInstance` for nonzero indirect first-instance values, and `drawIndirectCount` if adopting GPU-generated counts.
-- [ ] Measure fixed-slot multi-draw before adding compaction; zero-instance commands are a valid baseline.
-- [ ] If compaction is warranted, reset counters each frame, define capacity, and handle overflow without silently dropping visible work.
-- [ ] Add compute dependencies for command buffers, count buffers, and any visible-ID/object buffers according to their actual consumers.
-- [ ] Preserve transparent ordering. Unordered atomic compaction is not a substitute for back-to-front sorting; keeping transparency on the existing path is acceptable if explicitly documented.
+- [x] Group draws by compatible state: the GPU path sorts opaque surfaces by (pipeline, index buffer) and merges consecutive slots with the same pair into one multi-draw. Materials no longer affect draw state; they are read through the object buffer and the bindless texture array. The CPU reference path is unchanged (one draw per surface, sorted by material then index buffer). Transparent surfaces use the same run merging; draws inside one multi-draw execute in order, so back-to-front order is preserved.
+- [x] Replace per-draw push constants with an object-data lookup: `GPUObjectData` (world matrix, vertex buffer address, material address; 80 bytes) in a per-frame-slot storage buffer at binding 2 of `globalDescriptor`. The mesh pipeline layout has no push constants. Both the CPU and GPU paths use it.
+- [x] Object-ID strategy: `firstInstance` carries the surface's draw-order slot; the vertex shader reads `objects[SV_StartInstanceLocation]` and forwards the index to the fragment shader as a flat varying. The same slot indexes `cullBoundsBuffer`, the indirect records and `objectBuffer`.
+- [x] Device features: `drawIndirectFirstInstance`, `multiDrawIndirect` and `drawIndirectCount` are required at device selection (no fallback path).
+- [ ] Measure fixed-slot multi-draw before adding compaction. Debug run on Sponza (user-reported, 2026-11-29): rendering unchanged, and with GPU culling **draw API calls went from one per surface to 1**, because every Sponza surface shares one pipeline and one index buffer (the loader uploads one shared buffer per model). Timings are not recorded: RelWithDebInfo CPU record and GPU Geometry times for the three modes are still pending.
+- [x] Compaction for opaque runs: per-run counters (`runCountBuffer`, host-zeroed each dispatch like the stats buffer) and per-run output ranges whose capacity equals the run length, so overflow cannot occur and no visible work can be dropped. `drawIndirectCount` is a required feature.
+- [x] Compute dependencies: the existing compute-write to draw-indirect-read barrier covers the compacted records, the count buffer and the in-place records. Counter zeroing is a host write made visible by submit.
+- [x] Transparent ordering: transparent surfaces are **not** compacted. They keep fixed slots and `instanceCount` 0/1 so back-to-front order survives; atomic compaction would scramble it. Opaque order inside a run changes between frames, which is safe because the depth test decides opaque visibility.
 
 ### Acceptance
 
@@ -250,16 +250,17 @@ The assistant may delegate sufficiently scoped routine work to the configured GP
 
 ## 10. Future-session starter prompt
 
-> Continue `docs/FRUSTUM_CULLING_ROADMAP.md`. First inspect current code and identify the next unfinished milestone; do not assume this snapshot is still current. Keep the scope to one milestone. I am learning rendering/engine engineering: provide scaffolding and tests, let me implement the central learning slice, and review my reasoning. Reuse `shared/rendering_math.*` and the combined exercise runner. Run focused automated checks, then let me test the app; no lengthy screenshot automation. Preserve validation diagnostics and report unverified scenarios. Milestone A (CPU baseline) is still open, and GPU fixed-slot culling (Milestone C) is implemented but unvalidated: review its Debug validation log and compare CPU/GPU counts at a fixed pose before starting Milestone D batching, which is optional and measurement-driven.
+> Continue `docs/FRUSTUM_CULLING_ROADMAP.md`. First inspect current code and identify the next unfinished milestone; do not assume this snapshot is still current. Keep the scope to one milestone. I am learning rendering/engine engineering: provide scaffolding and tests, let me implement the central learning slice, and review my reasoning. Reuse `shared/rendering_math.*` and the combined exercise runner. Run focused automated checks, then let me test the app; no lengthy screenshot automation. Preserve validation diagnostics and report unverified scenarios. Milestone A is closed by user decision. GPU fixed-slot culling (Milestone C) is implemented but unvalidated: review its Debug validation log and compare CPU/GPU counts at a fixed pose before starting Milestone D batching, which is optional and measurement-driven.
 
 ## 11. Completion record
 
 Update this section as evidence is obtained:
 
-- CPU implementation and shared tests: **implemented; 111 checks passed**.
+- CPU implementation and shared tests: **implemented; 111 checks passed; Milestone A closed by user decision (checklist not completed)**.
 - Integrated culling runtime: **user reported working; counters exercised; fixed-pose equivalence not established in the interrupted automated comparison**.
-- Zero-extent window fix: **Debug build passed; user reported recovery; post-fix validation-log review pending**.
+- Zero-extent window fix: **Debug build passed; user reported recovery; the 2026-11-29 Debug session closed normally (exit code 0) with no VUID errors**.
 - CPU-generated indirect drawing: **implemented and user-tested; the separate mode was later removed in favor of GPU culling**.
-- GPU fixed-slot visibility: **implemented; Debug build passed; user reported it working in the app; validation-log review, fixed-pose CPU/GPU count comparison, and per-surface comparison pending**.
-- Batching/compaction: **not started; optional and measurement-driven**.
+- GPU fixed-slot visibility: **implemented; Debug build passed; 2026-11-29 Debug session: fixed-pose CPU/GPU counts matched (48 culled / 457), normal shutdown, no VUID errors. Log contained only a loader duplicate-layer warning (VK_LAYER_MSFT_driver_sorting, ARM64 machine) and best-practices Performance warnings about small dedicated buffer/image allocations (unrelated to culling, not suppressed). The user then reported checking the all-visible and all-hidden poses as fine (counts not recorded). Milestone C closed by user decision; per-surface comparison not done**.
+- Object-data buffer, firstInstance object IDs and multi-draw batching (Milestone D steps 1-3): **implemented; Debug build passed; user-reported rendering unchanged on `structure_mat.glb` and Sponza; Sponza GPU culling records 1 API draw call; Debug validation log for these changes not reviewed; no timings**.
+- Opaque compaction with indirect count: **implemented; Debug build and SPIR-V validation passed; not run: runtime, rendering equivalence, counter agreement and Debug validation log are pending; no timings**.
 - Optimized performance comparison: **not recorded**.

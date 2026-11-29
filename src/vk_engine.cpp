@@ -156,7 +156,11 @@ void VulkanEngine::cleanup()
         frame.sceneDataBuffer = {};
         frame.indirectBuffer = {};
         frame.indirectCapacity = 0;
+        frame.objectBuffer = {};
+        frame.objectCapacity = 0;
         frame.cullBoundsBuffer = {};
+        frame.compactedBuffer = {};
+        frame.runCountBuffer = {};
         frame.cullStatsBuffer = {};
         frame.cullStatsCandidates = 0;
     }
@@ -352,7 +356,11 @@ void VulkanEngine::recordGeometryPass(VkCommandBuffer cmd)
 
 	// The culling dispatch must be recorded outside the rendering instance begun below.
 	gpuCullSlotCount = 0;
+	// CPU geometry recording time is the visibility work plus the draw loop, in every mode, so the modes compare
+	// fairly. The GPU path does its sort/bounds/records in prepareGpuCulling before the render pass begins.
+	std::chrono::steady_clock::duration prepareElapsed{};
 	if (useGpuCulling) {
+		const auto prepareStart = std::chrono::steady_clock::now();
 		collectGpuCullStats();
 		gpuCullSlotCount = prepareGpuCulling();
 		if (gpuCullSlotCount > 0) {
@@ -363,6 +371,7 @@ void VulkanEngine::recordGeometryPass(VkCommandBuffer cmd)
 			stats.drawcallCount = 0;
 			stats.triangleCount = 0;
 		}
+		prepareElapsed = std::chrono::steady_clock::now() - prepareStart;
 	}
 	vkutil::transitionImage(
 		cmd,
@@ -392,9 +401,19 @@ void VulkanEngine::recordGeometryPass(VkCommandBuffer cmd)
 	}
 
 	auto end = std::chrono::steady_clock::now();
-	auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
+	const std::chrono::duration<float, std::milli> totalMs = (end - start) + prepareElapsed;
 
-	stats.geometryRecordTime = elapsed.count() / 1000.f;
+	// CPU culling on/off and GPU culling are different workloads: restart the window when the mode changes.
+	const int mode = useGpuCulling ? 2 : (frustumCullingEnabled ? 1 : 0);
+	if (mode != geometryRecordMode) {
+		geometryRecordMode = mode;
+		geometryRecordWindow.reset();
+	}
+	geometryRecordWindow.push(totalMs.count());
+	stats.geometryRecordTime = totalMs.count();
+	stats.geometryRecordTimeAvg = geometryRecordWindow.mean();
+	stats.geometryRecordTimeMax = geometryRecordWindow.max();
+	stats.geometryRecordSamples = geometryRecordWindow.sampleCount();
 
 	vkCmdEndRendering(cmd);
 	gpuProfiler.end(cmd, slot, GpuPass::Geometry);
@@ -591,29 +610,68 @@ void VulkanEngine::ensureIndirectCapacity(uint32_t records)
     uint32_t capacity = std::max<uint32_t>(frame.indirectCapacity, 256);
     while (capacity < records) capacity *= 2;
 
-    // STORAGE_BIT: the culling compute shader writes instanceCount into these records.
+    // STORAGE_BIT: the culling compute shader writes instanceCount (transparent) or reads the records (opaque).
     frame.indirectBuffer = vkutil::createBuffer(allocator,
         sizeof(VkDrawIndexedIndirectCommand) * capacity,
         VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vkutil::HOST_WRITE_MAPPED);
     frame.cullBoundsBuffer = vkutil::createBuffer(allocator,
         sizeof(GPUCullObject) * capacity,
         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vkutil::HOST_WRITE_MAPPED);
+    // Only the GPU touches the compacted records. A run never has more records than slots, so `capacity` fits any layout.
+    frame.compactedBuffer = vkutil::createBuffer(allocator,
+        sizeof(VkDrawIndexedIndirectCommand) * capacity,
+        VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    frame.runCountBuffer = vkutil::createBuffer(allocator,
+        sizeof(uint32_t) * capacity,
+        VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vkutil::HOST_WRITE_MAPPED);
     frame.indirectCapacity = capacity;
 
     // Safe to rewrite: beginFrame already waited for this slot's previous GPU use.
-    VkDescriptorBufferInfo boundsInfo{ frame.cullBoundsBuffer.buffer, 0, VK_WHOLE_SIZE };
-    VkDescriptorBufferInfo commandsInfo{ frame.indirectBuffer.buffer, 0, VK_WHOLE_SIZE };
-    VkWriteDescriptorSet writes[2]{};
-    for (uint32_t i = 0; i < 2; i++) {
+    const uint32_t bindings[4] = { 0, 1, 3, 4 };
+    VkDescriptorBufferInfo infos[4] = {
+        { frame.cullBoundsBuffer.buffer, 0, VK_WHOLE_SIZE },
+        { frame.indirectBuffer.buffer, 0, VK_WHOLE_SIZE },
+        { frame.compactedBuffer.buffer, 0, VK_WHOLE_SIZE },
+        { frame.runCountBuffer.buffer, 0, VK_WHOLE_SIZE },
+    };
+    VkWriteDescriptorSet writes[4]{};
+    for (uint32_t i = 0; i < 4; i++) {
         writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         writes[i].dstSet = frame.cullDescriptor;
-        writes[i].dstBinding = i;
+        writes[i].dstBinding = bindings[i];
         writes[i].descriptorCount = 1;
         writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        writes[i].pBufferInfo = &infos[i];
     }
-    writes[0].pBufferInfo = &boundsInfo;
-    writes[1].pBufferInfo = &commandsInfo;
-    vkUpdateDescriptorSets(device, 2, writes, 0, nullptr);
+    vkUpdateDescriptorSets(device, 4, writes, 0, nullptr);
+}
+
+// Grows a frame slot's object buffer (doubling, floor 256 entries) and rebinds it at binding 2 of the slot's global descriptor.
+void VulkanEngine::ensureObjectCapacity(FrameData& frame, uint32_t records)
+{
+    if (records <= frame.objectCapacity) return;
+
+    uint32_t capacity = std::max<uint32_t>(frame.objectCapacity, 256);
+    while (capacity < records) capacity *= 2;
+
+    frame.objectBuffer = vkutil::createBuffer(allocator,
+        sizeof(GPUObjectData) * capacity, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vkutil::HOST_WRITE_MAPPED);
+    frame.objectCapacity = capacity;
+
+    // Safe to rewrite: beginFrame already waited for this slot's previous GPU use (or no frame has used it yet).
+    VkDescriptorBufferInfo objectsInfo{ frame.objectBuffer.buffer, 0, VK_WHOLE_SIZE };
+    VkWriteDescriptorSet write{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+    write.dstSet = frame.globalDescriptor;
+    write.dstBinding = 2;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    write.pBufferInfo = &objectsInfo;
+    vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+}
+
+static GPUObjectData makeObjectData(const RenderObject& r)
+{
+    return { r.transform, r.vertexBufferAddress, r.material->materialBuffer };
 }
 
 void VulkanEngine::initCullPipeline()
@@ -640,19 +698,23 @@ void VulkanEngine::initCullPipeline()
 // Returns the slot count; 0 means nothing was written and the buffers may not exist yet.
 uint32_t VulkanEngine::prepareGpuCulling()
 {
+	gpuDrawRuns.clear();
+	gpuCompactedRunCount = 0;
 	const glm::vec3 cameraPos = glm::vec3(glm::inverse(sceneData.view)[3]);
 
 	opaqueDrawIndices.clear();
 	for (uint32_t i = 0; i < drawCommands.OpaqueSurfaces.size(); i++) {
 		opaqueDrawIndices.push_back(i);
 	}
+	// Draw state is pipeline + index buffer now (materials are read through the object buffer), so sort by those:
+	// consecutive surfaces that share both collapse into one multi-draw in drawGeometryGpuCulled.
 	std::sort(opaqueDrawIndices.begin(), opaqueDrawIndices.end(), [&](const auto& iA, const auto& iB) {
 		const RenderObject& A = drawCommands.OpaqueSurfaces[iA];
 		const RenderObject& B = drawCommands.OpaqueSurfaces[iB];
-		if (A.material == B.material) {
+		if (A.material->pipeline == B.material->pipeline) {
 			return A.indexBuffer < B.indexBuffer;
 		} else {
-			return A.material < B.material;
+			return A.material->pipeline < B.material->pipeline;
 		}
 	});
 
@@ -670,34 +732,51 @@ uint32_t VulkanEngine::prepareGpuCulling()
 	const size_t totalCount = transparentDraws.size() + opaqueDrawIndices.size();
 	if (totalCount == 0) return 0;
 	ensureIndirectCapacity(totalCount);
+	ensureObjectCapacity(getCurrentFrame(), totalCount);
 
 	auto& frameData = getCurrentFrame();
 	auto cullBoundsBuffer = static_cast<GPUCullObject*>(frameData.cullBoundsBuffer.allocation->GetMappedData());
 	auto indirectBuffer = static_cast<VkDrawIndexedIndirectCommand*>(frameData.indirectBuffer.allocation->GetMappedData());
+	auto objectBuffer = static_cast<GPUObjectData*>(frameData.objectBuffer.allocation->GetMappedData());
 
 	uint32_t currentSlot = 0;
-	auto storeDrawData = [&](const RenderObject& r)
+	// Opaque surfaces are compacted by the culling shader; transparent ones stay in place to keep their order.
+	auto storeDrawData = [&](const RenderObject& r, bool compact)
 	{
+		const bool continuesRun = !gpuDrawRuns.empty()
+			&& (gpuDrawRuns.back().countIndex != GPU_CULL_IN_PLACE) == compact
+			&& gpuDrawRuns.back().first->material->pipeline == r.material->pipeline
+			&& gpuDrawRuns.back().first->indexBuffer == r.indexBuffer;
+		if (!continuesRun) {
+			gpuDrawRuns.push_back({ &r, currentSlot, 0, compact ? gpuCompactedRunCount++ : GPU_CULL_IN_PLACE });
+		}
+		GpuDrawRun& run = gpuDrawRuns.back();
+		run.length++;
+
 		auto worldBounds = learning::computeWorldBounds(r.bounds.origin, r.bounds.extents, r.transform);
 		cullBoundsBuffer[currentSlot] = {
-			.center = glm::vec4(worldBounds.center, 0),
-			.halfExtents = glm::vec4(worldBounds.halfExtents, 0)
+			.center = worldBounds.center,
+			.runIndex = run.countIndex,
+			.halfExtents = worldBounds.halfExtents,
+			.runStart = run.start
 		};
 		indirectBuffer[currentSlot] = VkDrawIndexedIndirectCommand(
-			r.indexCount, 1, r.firstIndex, 0, 0);
+			r.indexCount, 1, r.firstIndex, 0, currentSlot);
+		objectBuffer[currentSlot] = makeObjectData(r);
 
 		currentSlot++;
 	};
 	for (auto opaqueDrawIndex : opaqueDrawIndices)
 	{
-		storeDrawData(drawCommands.OpaqueSurfaces[opaqueDrawIndex]);
+		storeDrawData(drawCommands.OpaqueSurfaces[opaqueDrawIndex], true);
 	}
 	for (auto& [distance, index] : transparentDraws) {
-		storeDrawData(drawCommands.TransparentSurfaces[index]);
+		storeDrawData(drawCommands.TransparentSurfaces[index], false);
 	}
 
 	vmaFlushAllocation(allocator, frameData.cullBoundsBuffer.allocation, 0, sizeof(GPUCullObject) * totalCount);
 	vmaFlushAllocation(allocator, frameData.indirectBuffer.allocation, 0, sizeof(VkDrawIndexedIndirectCommand) * totalCount);
+	vmaFlushAllocation(allocator, frameData.objectBuffer.allocation, 0, sizeof(GPUObjectData) * totalCount);
 
 	return totalCount;
 }
@@ -727,6 +806,12 @@ void VulkanEngine::recordGpuCullDispatch(VkCommandBuffer cmd, uint32_t slotCount
     *static_cast<GPUCullStats*>(frame.cullStatsBuffer.allocation->GetMappedData()) = {};
     VK_CHECK(vmaFlushAllocation(allocator, frame.cullStatsBuffer.allocation, 0, sizeof(GPUCullStats)));
     frame.cullStatsCandidates = slotCount;
+
+    // One counter per compacted run; the shader's atomics start from zero every dispatch.
+    if (gpuCompactedRunCount > 0) {
+        std::memset(frame.runCountBuffer.allocation->GetMappedData(), 0, sizeof(uint32_t) * gpuCompactedRunCount);
+        VK_CHECK(vmaFlushAllocation(allocator, frame.runCountBuffer.allocation, 0, sizeof(uint32_t) * gpuCompactedRunCount));
+    }
 
     GPUCullPushConstants push{};
     const auto planes = learning::extractFrustumPlanes(sceneData.viewproj);
@@ -804,11 +889,6 @@ struct SurfaceBinder {
             lastIndexBuffer = r.indexBuffer;
             vkCmdBindIndexBuffer(cmd, r.indexBuffer, 0, VK_INDEX_TYPE_UINT32);
         }
-        GPUDrawPushConstants push_constants{};
-        push_constants.worldMatrix = r.transform;
-        push_constants.vertexBuffer = r.vertexBufferAddress;
-        push_constants.materialBuffer = r.material->materialBuffer;
-        vkCmdPushConstants(cmd, r.material->pipeline->layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(GPUDrawPushConstants), &push_constants);
     }
 
     // The editor guide pipeline replaces the mesh bindings; force a rebind afterwards.
@@ -898,15 +978,23 @@ void VulkanEngine::drawGeometry(VkCommandBuffer cmd)
     });
 
     writeSceneData();
-    SurfaceBinder binder{ cmd, getCurrentFrame().globalDescriptor, drawExtent };
+    FrameData& frame = getCurrentFrame();
+    SurfaceBinder binder{ cmd, frame.globalDescriptor, drawExtent };
+
+    const uint32_t drawCount = static_cast<uint32_t>(opaqueDrawIndices.size() + transparentDraws.size());
+    if (drawCount > 0) ensureObjectCapacity(frame, drawCount);
+    auto* objects = static_cast<GPUObjectData*>(frame.objectBuffer.allocation->GetMappedData());
 
     stats.drawcallCount = 0;
     stats.triangleCount = 0;
+    uint32_t slot = 0;
     auto draw = [&](const RenderObject& r) {
         binder.bind(r);
+        objects[slot] = makeObjectData(r);
         stats.drawcallCount++;
         stats.triangleCount += r.indexCount / 3;
-        vkCmdDrawIndexed(cmd, r.indexCount, 1, r.firstIndex, 0, 0);
+        vkCmdDrawIndexed(cmd, r.indexCount, 1, r.firstIndex, 0, slot);
+        slot++;
     };
 
     setOpaqueState(cmd);
@@ -924,6 +1012,10 @@ void VulkanEngine::drawGeometry(VkCommandBuffer cmd)
     for (auto& [distance, index] : transparentDraws) {
         draw(drawCommands.TransparentSurfaces[index]);
     }
+    stats.apiDrawCalls = slot;
+    if (slot > 0) {
+        VK_CHECK(vmaFlushAllocation(allocator, frame.objectBuffer.allocation, 0, sizeof(GPUObjectData) * slot));
+    }
 
     // we delete the draw commands now that we processed them
     drawCommands.OpaqueSurfaces.clear();
@@ -932,8 +1024,10 @@ void VulkanEngine::drawGeometry(VkCommandBuffer cmd)
 
 // GPU path. prepareGpuCulling() already built the unculled, sorted lists and the compute pass already
 // wrote instanceCount for every slot (both ran before vkCmdBeginRendering). Slot s is the s-th surface
-// drawn here, so each draw just reads indirect record s. Stats come from the shader's counters instead
-// of being counted here; see collectGpuCullStats().
+// drawn here, so indirect record s belongs to it. Consecutive surfaces that share pipeline and index buffer
+// are submitted as one multi-draw over consecutive records; draws inside it execute in order, so transparent
+// back-to-front order is preserved. Stats come from the shader's counters instead of being counted here; see
+// collectGpuCullStats().
 void VulkanEngine::drawGeometryGpuCulled(VkCommandBuffer cmd)
 {
     const uint32_t candidates = static_cast<uint32_t>(
@@ -949,25 +1043,33 @@ void VulkanEngine::drawGeometryGpuCulled(VkCommandBuffer cmd)
     FrameData& frame = getCurrentFrame();
     SurfaceBinder binder{ cmd, frame.globalDescriptor, drawExtent };
 
-    uint32_t slot = 0;
-    auto draw = [&](const RenderObject& r) {
-        binder.bind(r);
-        vkCmdDrawIndexedIndirect(cmd, frame.indirectBuffer.buffer,
-            sizeof(VkDrawIndexedIndirectCommand) * slot, 1, sizeof(VkDrawIndexedIndirectCommand));
-        slot++;
+    auto drawRun = [&](const GpuDrawRun& run) {
+        binder.bind(*run.first);
+        const VkDeviceSize offset = sizeof(VkDrawIndexedIndirectCommand) * run.start;
+        if (run.countIndex == GPU_CULL_IN_PLACE) {
+            vkCmdDrawIndexedIndirect(cmd, frame.indirectBuffer.buffer, offset, run.length,
+                sizeof(VkDrawIndexedIndirectCommand));
+        } else {
+            vkCmdDrawIndexedIndirectCount(cmd, frame.compactedBuffer.buffer, offset,
+                frame.runCountBuffer.buffer, sizeof(uint32_t) * run.countIndex, run.length,
+                sizeof(VkDrawIndexedIndirectCommand));
+        }
     };
 
+    // Runs are in slot order: compacted opaque runs first, then in-place transparent runs.
+    size_t nextRun = 0;
     setOpaqueState(cmd);
-    for (auto& r : opaqueDrawIndices) {
-        draw(drawCommands.OpaqueSurfaces[r]);
+    while (nextRun < gpuDrawRuns.size() && gpuDrawRuns[nextRun].countIndex != GPU_CULL_IN_PLACE) {
+        drawRun(gpuDrawRuns[nextRun++]);
     }
     editorGuides.draw(cmd, frame.globalDescriptor, sceneData.viewproj, drawExtent);
     binder.invalidatePipeline();
 
     setTransparentState(cmd);
-    for (auto& [distance, index] : transparentDraws) {
-        draw(drawCommands.TransparentSurfaces[index]);
+    while (nextRun < gpuDrawRuns.size()) {
+        drawRun(gpuDrawRuns[nextRun++]);
     }
+    stats.apiDrawCalls = static_cast<uint32_t>(gpuDrawRuns.size());
 
     drawCommands.OpaqueSurfaces.clear();
     drawCommands.TransparentSurfaces.clear();
@@ -1059,6 +1161,7 @@ void VulkanEngine::initVulkan()
    features12.descriptorBindingSampledImageUpdateAfterBind = true;
    features12.runtimeDescriptorArray = true;
    features12.timelineSemaphore = true;
+   features12.drawIndirectCount = true;
    features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
 
    VkPhysicalDeviceVulkan11Features features11 {};
@@ -1072,7 +1175,13 @@ void VulkanEngine::initVulkan()
     // use vkbootstrap to select a gpu.
     // We want a gpu that can write to the SDL surface and supports vulkan 1.2
     vkb::PhysicalDeviceSelector selector { vkb_inst };
+    VkPhysicalDeviceFeatures requiredFeatures {};
+    // Indirect draws carry the object slot in firstInstance.
+    requiredFeatures.drawIndirectFirstInstance = VK_TRUE;
+    // One vkCmdDrawIndexedIndirect submits a run of records.
+    requiredFeatures.multiDrawIndirect = VK_TRUE;
     vkb::PhysicalDevice physicalDevice = selector.set_minimum_version(1, 3)
+        .set_required_features(requiredFeatures)
         .set_required_features_13(features13)
         .set_required_features_12(features12)
         .set_required_features_11(features11)
@@ -1465,17 +1574,20 @@ void VulkanEngine::initDescriptors()
         builder.addBinding(0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
         builder.addBinding(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
         builder.addBinding(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+        builder.addBinding(3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+        builder.addBinding(4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
         cullDescriptorLayout = builder.build(device, VK_SHADER_STAGE_COMPUTE_BIT);
     }
     {
         DescriptorLayoutBuilder builder;
         builder.addBinding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
         builder.addBinding(1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, MAX_GLOBAL_TEXTURES); // Global texture array
+        builder.addBinding(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER); // Per-surface object data
 
         // textures can be added while the other frame is still in flight
-        VkDescriptorBindingFlags bindFlags[2] = { 0, VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT };
+        VkDescriptorBindingFlags bindFlags[3] = { 0, VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT, 0 };
         VkDescriptorSetLayoutBindingFlagsCreateInfo extendedInfo = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO };
-        extendedInfo.bindingCount = 2;
+        extendedInfo.bindingCount = 3;
         extendedInfo.pBindingFlags = bindFlags;
         
         gpuSceneDataDescriptorLayout = builder.build(device, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, &extendedInfo, VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT);
@@ -1514,6 +1626,7 @@ void VulkanEngine::initDescriptors()
         write.pBufferInfo = &bufInfo;
 
         vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+        ensureObjectCapacity(frames[i], 1);
     }
 }
 
@@ -1531,19 +1644,12 @@ void MeshPipelines::buildPipelines(VulkanEngine* engine)
 		abort();
 	}
 
-	VkPushConstantRange matrixRange{};
-	matrixRange.offset = 0;
-	matrixRange.size = sizeof(GPUDrawPushConstants);
-	matrixRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-
 
 	VkDescriptorSetLayout layouts[] = { engine->gpuSceneDataDescriptorLayout };
 
 	VkPipelineLayoutCreateInfo mesh_layout_info = vkinit::pipelineLayoutCreateInfo();
 	mesh_layout_info.setLayoutCount = 1;
 	mesh_layout_info.pSetLayouts = layouts;
-	mesh_layout_info.pPushConstantRanges = &matrixRange;
-	mesh_layout_info.pushConstantRangeCount = 1;
 
 	VkPipelineLayout newLayout;
 	VK_CHECK(vkCreatePipelineLayout(engine->device, &mesh_layout_info, nullptr, &newLayout));

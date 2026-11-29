@@ -1,9 +1,16 @@
 // GPU frustum culling: one thread per draw-surface slot.
 // Layouts mirror GPUCullObject / GPUCullPushConstants in shared/vk_types.h; change both together.
 
+// Slots with runIndex == IN_PLACE (transparent surfaces) keep their slot and get instanceCount 0/1 in drawCommands.
+// All other slots belong to a compacted run: a visible slot copies its record to compactedCommands and bumps the
+// run's counter, so the run is drawn with vkCmdDrawIndexedIndirectCount.
+static const uint IN_PLACE = 0xFFFFFFFFu;
+
 struct CullObject {
-    float4 center;      // xyz: world-space box center
-    float4 halfExtents; // xyz: nonnegative world-space half-sizes
+    float3 center;      // world-space box center
+    uint runIndex;      // compacted run (index into runCounts) or IN_PLACE
+    float3 halfExtents; // nonnegative world-space half-sizes
+    uint runStart;      // first record of this slot's run in compactedCommands
 };
 
 struct CullParams {
@@ -26,6 +33,8 @@ struct DrawIndexedIndirectCommand {
 [[vk::binding(0, 0)]] StructuredBuffer<CullObject> cullObjects;
 [[vk::binding(1, 0)]] RWStructuredBuffer<DrawIndexedIndirectCommand> drawCommands;
 [[vk::binding(2, 0)]] RWStructuredBuffer<uint> cullStats; // [0] visible surfaces, [1] visible triangles
+[[vk::binding(3, 0)]] RWStructuredBuffer<DrawIndexedIndirectCommand> compactedCommands;
+[[vk::binding(4, 0)]] RWStructuredBuffer<uint> runCounts; // visible records written per compacted run
 [[vk::push_constant]] ConstantBuffer<CullParams> params;
 
 // Mirrors learning::isBoxPotentiallyVisible: reject only when one plane excludes the whole box.
@@ -53,12 +62,21 @@ void main(uint3 threadId : SV_DispatchThreadID)
     if (slot >= params.objectCount) { return; }
 
     CullObject object = cullObjects[slot];
-    bool visible = isBoxPotentiallyVisible(object.center.xyz, object.halfExtents.xyz);
-    // Every slot is written every dispatch, so a hidden surface never keeps a stale instanceCount = 1.
-    drawCommands[slot].instanceCount = visible ? 1u : 0u;
+    bool visible = isBoxPotentiallyVisible(object.center, object.halfExtents);
+    DrawIndexedIndirectCommand command = drawCommands[slot];
+    if (object.runIndex == IN_PLACE) {
+        // Every in-place slot is written every dispatch, so a hidden surface never keeps a stale instanceCount = 1.
+        drawCommands[slot].instanceCount = visible ? 1u : 0u;
+    } else if (visible) {
+        // Run capacity equals run length, so the output index never leaves the run's range.
+        uint outputIndex;
+        InterlockedAdd(runCounts[object.runIndex], 1u, outputIndex);
+        command.instanceCount = 1u;
+        compactedCommands[object.runStart + outputIndex] = command;
+    }
     if (visible) {
         uint previous;
         InterlockedAdd(cullStats[0], 1u, previous);
-        InterlockedAdd(cullStats[1], drawCommands[slot].indexCount / 3u, previous);
+        InterlockedAdd(cullStats[1], command.indexCount / 3u, previous);
     }
 }

@@ -272,7 +272,9 @@ void drawStats(VulkanEngine& engine)
     if (!state.statsOpen) return;
     if (ImGui::Begin("Stats", &state.statsOpen, ImGuiWindowFlags_NoFocusOnAppearing)) {
         ImGui::Text("frametime %f ms", engine.stats.frametime);
-        ImGui::Text("geometry record (CPU) %f ms", engine.stats.geometryRecordTime);
+        ImGui::Text("geometry record (CPU) %.3f ms (avg %.3f, max %.3f over %u frames)",
+            engine.stats.geometryRecordTime, engine.stats.geometryRecordTimeAvg,
+            engine.stats.geometryRecordTimeMax, engine.stats.geometryRecordSamples);
         if (engine.gpuProfiler.supported()) {
             ImGui::SeparatorText("GPU (ms)");
             ImGui::Text("total %.3f", engine.gpuProfiler.totalMs());
@@ -293,6 +295,7 @@ void drawStats(VulkanEngine& engine)
         }
         ImGui::Text("triangles %i", engine.stats.triangleCount);
         ImGui::Text("draws %i", engine.stats.drawcallCount);
+        ImGui::Text("draw API calls %u", engine.stats.apiDrawCalls);
         ImGui::Text("culled surfaces %u / %u", engine.stats.culledSurfaces,
             engine.stats.candidateSurfaces);
     }
