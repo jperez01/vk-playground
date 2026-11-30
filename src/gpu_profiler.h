@@ -1,9 +1,11 @@
 #pragma once
 #include <vk_types.h>
 #include <array>
+#include <optional>
 #include <vector>
 
-enum class GpuPass : uint32_t { Background, Geometry, Tonemap, Blit, Ui, Count };
+// CullDispatch is an optional subrange of Geometry, not a separate top-level pass.
+enum class GpuPass : uint32_t { Background, Geometry, Tonemap, Blit, Ui, CullDispatch, Count };
 
 // Measures GPU time per pass with timestamp queries, one query range per frame in flight,
 // and wraps each pass in a debug-utils label for frame captures.
@@ -18,14 +20,22 @@ public:
     void reset(VkCommandBuffer cmd, uint32_t frameSlot);
     void begin(VkCommandBuffer cmd, uint32_t frameSlot, GpuPass pass);
     void end(VkCommandBuffer cmd, uint32_t frameSlot, GpuPass pass);
+    void discardCullSamples();
 
     bool supported() const { return timestampsSupported; }
     float passMs(GpuPass pass) const;
+    std::optional<float> cullDispatchMs() const { return cullMs; }
     float totalMs() const;
     static const char* passName(GpuPass pass);
 
 private:
     static constexpr uint32_t PassCount = (uint32_t)GpuPass::Count;
+    static constexpr uint32_t FramePassCount = (uint32_t)GpuPass::CullDispatch;
+
+    struct PendingQueries {
+        bool frame = false;
+        bool cull = false;
+    };
 
     uint32_t queryIndex(uint32_t frameSlot, GpuPass pass, bool isEnd) const;
 
@@ -34,8 +44,9 @@ private:
     float timestampPeriod{ 0.f };
     uint32_t validBits{ 0 };
 
-    std::vector<bool> pendingResults;
-    std::array<float, PassCount> smoothedMs{};
+    std::vector<PendingQueries> pendingResults;
+    std::array<float, FramePassCount> smoothedMs{};
+    std::optional<float> cullMs;
     float smoothedTotal{ 0.f };
     bool hasSample{ false };
 

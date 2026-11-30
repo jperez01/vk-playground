@@ -15,6 +15,8 @@
 #include "gpu_scene.h"
 #include "surface_binder.h"
 
+class GpuProfiler;
+
 // Counters of one finished cull dispatch, published once its slot's readback is safe.
 struct GpuCullResult {
     uint32_t candidates;      // work items the dispatch covered
@@ -41,7 +43,7 @@ public:
     // Clears the counters, dispatches the culling shader over the opaque and transparent work items, makes its writes
     // visible to the indirect draws, and copies the counters to the host-readable buffer. Needs prepare() first and a
     // non-empty scene. Records outside vkCmdBeginRendering.
-    void record(VkCommandBuffer cmd, uint32_t slot, const GpuScene& scene);
+    void record(VkCommandBuffer cmd, uint32_t slot, const GpuScene& scene, GpuProfiler& profiler);
 
     // Indirect draws of the opaque runs over their compacted ranges. Returns the vkCmdDraw* calls recorded.
     uint32_t drawOpaque(VkCommandBuffer cmd, uint32_t slot, const GpuScene& scene, SurfaceBinder& binder) const;

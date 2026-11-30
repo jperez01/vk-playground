@@ -280,7 +280,15 @@ void drawStats(VulkanEngine& engine)
             ImGui::Text("total %.3f", engine.gpuProfiler.totalMs());
             for (uint32_t i = 0; i < static_cast<uint32_t>(GpuPass::Count); ++i) {
                 const auto pass = static_cast<GpuPass>(i);
+                if (pass == GpuPass::CullDispatch) continue;
                 ImGui::Text("%s %.3f", GpuProfiler::passName(pass), engine.gpuProfiler.passMs(pass));
+                if (pass == GpuPass::Geometry && engine.cullMode == CullMode::Gpu) {
+                    if (const auto cullMs = engine.gpuProfiler.cullDispatchMs()) {
+                        ImGui::Indent();
+                        ImGui::Text("Cull dispatch %.3f", *cullMs);
+                        ImGui::Unindent();
+                    }
+                }
             }
         } else {
             ImGui::Text("GPU timestamps not supported");

@@ -347,6 +347,7 @@ void VulkanEngine::recordGeometryPass(VkCommandBuffer cmd)
 		geometryRecordWindow.reset();
         // Pending GPU counters belong to the Gpu mode; drop them so they never publish after a mode switch.
         gpuCuller.discardPending();
+        gpuProfiler.discardCullSamples();
 	}
 	const uint32_t slot = getCurrentFrameSlot();
 
@@ -592,6 +593,7 @@ void VulkanEngine::rebuildGpuScene()
 
     gpuScene.rebuild(loadedScenes, uploadContext);
     gpuCuller.resize(gpuScene);
+    gpuProfiler.discardCullSamples();
     for (auto& frame : frames) {
         vkutil::writeBuffer(device, frame.globalDescriptor, GLOBAL_BINDING_OBJECTS,
             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, gpuScene.objectBuffer());
@@ -631,7 +633,7 @@ std::chrono::steady_clock::duration VulkanEngine::recordGpuCulling(VkCommandBuff
 
     gpuCuller.prepare(slot, gpuScene, glm::vec3(glm::inverse(sceneData.view)[3]));
     if (!gpuScene.empty()) {
-        gpuCuller.record(cmd, slot, gpuScene);
+        gpuCuller.record(cmd, slot, gpuScene, gpuProfiler);
     } else {
         stats.candidateSurfaces = 0;
         stats.culledSurfaces = 0;
