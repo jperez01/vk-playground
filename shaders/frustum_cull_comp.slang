@@ -63,20 +63,22 @@ void main(uint3 threadId : SV_DispatchThreadID)
 
     CullObject object = cullObjects[slot];
     bool visible = isBoxPotentiallyVisible(object.center, object.halfExtents);
+    if (!visible) {
+        // Every in-place slot is written every dispatch, so a hidden surface never keeps a stale instanceCount = 1.
+        if (object.runIndex == IN_PLACE) { drawCommands[slot].instanceCount = 0u; }
+        return;
+    }
     DrawIndexedIndirectCommand command = drawCommands[slot];
     if (object.runIndex == IN_PLACE) {
-        // Every in-place slot is written every dispatch, so a hidden surface never keeps a stale instanceCount = 1.
-        drawCommands[slot].instanceCount = visible ? 1u : 0u;
-    } else if (visible) {
+        drawCommands[slot].instanceCount = 1u;
+    } else {
         // Run capacity equals run length, so the output index never leaves the run's range.
         uint outputIndex;
         InterlockedAdd(runCounts[object.runIndex], 1u, outputIndex);
         command.instanceCount = 1u;
         compactedCommands[object.runStart + outputIndex] = command;
     }
-    if (visible) {
-        uint previous;
-        InterlockedAdd(cullStats[0], 1u, previous);
-        InterlockedAdd(cullStats[1], command.indexCount / 3u, previous);
-    }
+    uint previous;
+    InterlockedAdd(cullStats[0], 1u, previous);
+    InterlockedAdd(cullStats[1], command.indexCount / 3u, previous);
 }

@@ -151,10 +151,11 @@ struct GPUMeshBuffers {
 // Indexed by the draw's firstInstance, which is the surface's slot in draw order.
 struct GPUObjectData {
     glm::mat4 worldMatrix;
+    glm::mat4 normalMatrix; // transpose(inverse(worldMatrix))
     VkDeviceAddress vertexBuffer;
     VkDeviceAddress materialBuffer;
 };
-static_assert(sizeof(GPUObjectData) == 80, "must match the ObjectData stride in basic.slang");
+static_assert(sizeof(GPUObjectData) == 144, "must match the ObjectData stride in basic.slang");
 
 // GPU frustum culling data. Mirrored in shaders/frustum_cull_comp.slang; change both together.
 // One GPUCullObject per draw-surface slot; slot i describes the same surface as indirect record i.

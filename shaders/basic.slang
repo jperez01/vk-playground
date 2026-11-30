@@ -9,6 +9,7 @@ struct Vertex {
 
 struct ObjectData {
     float4x4 modelMatrix;
+    float4x4 normalMatrix;
     Vertex* vertexBuffer;
     GLTFMaterialData* material;
 };
@@ -32,7 +33,7 @@ VertexOutput vertexMain(uint gl_VertexIndex : SV_VertexID, uint objectIndex : SV
     float4 initialPos = float4(currentVertex.position, 1.0f);
 
     output.gl_Position = mul(mul(sceneData.viewproj, object.modelMatrix), initialPos);
-    output.outNormal = mul(object.modelMatrix, float4(currentVertex.normal, 0.0f)).xyz;
+    output.outNormal = mul(object.normalMatrix, float4(currentVertex.normal, 0.0f)).xyz;
     output.outTexCoords = float2(currentVertex.uv_x, currentVertex.uv_y);
     output.outObjectIndex = objectIndex;
 
