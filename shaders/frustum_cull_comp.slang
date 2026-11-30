@@ -45,31 +45,12 @@ bool isBoxPotentiallyVisible(float3 center, float3 halfExtents)
     return true;
 }
 
-// Mirrors learning::computeWorldBounds: world-axis-aligned enclosure of the eight transformed corners.
+// Mirrors learning::computeWorldBounds: transform the center and apply |A| to the half-extents.
 void computeWorldBounds(float3 localCenter, float3 localHalfExtents, float4x4 worldTransform,
     out float3 worldCenter, out float3 worldHalfExtents)
 {
-    float4 smallestCoords = float4(0);
-    float4 largestCoords = float4(0);
-    bool first = true;
-    for (int i = -1; i <= 1; i += 2) {
-        for (int j = -1; j <= 1; j += 2) {
-            for (int k = -1; k <= 1; k += 2) {
-                float3 corner = localCenter + float3(i, j, k) * localHalfExtents;
-                float4 transformedCorner = mul(worldTransform, float4(corner, 1.0f));
-                if (first) {
-                    smallestCoords = transformedCorner;
-                    largestCoords = transformedCorner;
-                    first = false;
-                } else {
-                    largestCoords = max(transformedCorner, largestCoords);
-                    smallestCoords = min(transformedCorner, smallestCoords);
-                }
-            }
-        }
-    }
-    worldCenter = ((smallestCoords + largestCoords) / 2.0f).xyz;
-    worldHalfExtents = ((largestCoords - smallestCoords) / 2.0f).xyz;
+    worldCenter = mul(worldTransform, float4(localCenter, 1.0f)).xyz;
+    worldHalfExtents = mul(abs((float3x3)worldTransform), localHalfExtents);
 }
 
 // Workgroup size CULL_WORKGROUP_SIZE (gpu_shared.h): dispatch ceil((opaqueCount + transparentCount) / CULL_WORKGROUP_SIZE) groups.

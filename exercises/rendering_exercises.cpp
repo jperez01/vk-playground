@@ -174,6 +174,25 @@ int runFrustumChecks()
     return failures == 0 ? 0 : 1;
 }
 
+// Independent reference: transform each corner, then take the axis-aligned envelope.
+learning::WorldBounds cornerBounds(const glm::vec3& center, const glm::vec3& halfExtents,
+    const glm::mat4& transform)
+{
+    glm::vec3 lo(transform * glm::vec4(center - halfExtents, 1.f));
+    glm::vec3 hi = lo;
+    for (int x : {-1, 1}) {
+        for (int y : {-1, 1}) {
+            for (int z : {-1, 1}) {
+                const glm::vec3 corner = center + glm::vec3(x, y, z) * halfExtents;
+                const glm::vec3 world(transform * glm::vec4(corner, 1.f));
+                lo = glm::min(lo, world);
+                hi = glm::max(hi, world);
+            }
+        }
+    }
+    return {(lo + hi) * 0.5f, (hi - lo) * 0.5f};
+}
+
 int runWorldBoundsChecks()
 {
     const glm::mat4 identity(1.f);
@@ -249,6 +268,33 @@ int runWorldBoundsChecks()
     check("zero-size box remains a transformed point", {1.f, 2.f, 3.f}, {0.f, 0.f, 0.f},
           glm::translate(identity, {4.f, -2.f, 1.f}) * glm::scale(identity, {2.f, 3.f, 4.f}),
           {{6.f, 4.f, 13.f}, {0.f, 0.f, 0.f}});
+
+    const glm::vec3 offsetCenter(0.75f, -1.5f, 2.f);
+    const glm::vec3 extents(0.25f, 1.25f, 0.5f);
+    const auto mixed = glm::translate(identity, {5.f, -3.f, 8.f})
+        * glm::rotate(identity, 0.63f, glm::normalize(glm::vec3(1.f, 2.f, 3.f)))
+        * shear * glm::scale(identity, {-2.f, 0.5f, 3.f});
+    check("rotation, shear and mirrored nonuniform scale match the corner reference",
+          offsetCenter, extents, mixed, cornerBounds(offsetCenter, extents, mixed));
+
+    const auto clipPlanes = learning::extractFrustumPlanes(identity);
+    const glm::vec3 edgeExtents(0.125f, 0.125f, 0.125f);
+    const auto checkEdge = [&](std::string_view name, float offset, bool expectedVisible) {
+        // Shear makes the X half-extent 3/8; the left face is at 1 + offset.
+        const auto transform = glm::translate(identity, {1.375f + offset, 0.f, 0.5f}) * shear;
+        const auto actual = learning::computeWorldBounds(glm::vec3(0.f), edgeExtents, transform);
+        const auto reference = cornerBounds(glm::vec3(0.f), edgeExtents, transform);
+        const auto visible = [&](const learning::WorldBounds& bounds) {
+            return learning::isBoxPotentiallyVisible(bounds.center, bounds.halfExtents, clipPlanes);
+        };
+        ++checks;
+        const bool pass = visible(actual) == expectedVisible && visible(reference) == expectedVisible;
+        if (!pass) ++failures;
+        std::cout << (pass ? "PASS: " : "FAIL: ") << name << '\n';
+    };
+    checkEdge("sheared bounds just inside the frustum", -1.f / 1024.f, true);
+    checkEdge("sheared bounds touching the frustum", 0.f, true);
+    checkEdge("sheared bounds just outside the frustum", 1.f / 1024.f, false);
 
     std::cout << '\n' << checks - failures << '/' << checks << " checks passed.\n";
     return failures == 0 ? 0 : 1;
