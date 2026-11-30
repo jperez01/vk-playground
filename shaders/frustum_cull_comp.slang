@@ -1,5 +1,5 @@
 // GPU frustum culling: one thread per work item (opaque items first, then transparent ones).
-// Layouts come from gpu_shared.h (shared with C++); the frustum planes come from the scene uniform buffer (scene_data.slang).
+// Layouts come from gpu_shared.h (shared with C++); frustum planes come from the scene uniform buffer.
 //
 // Opaque items (opaqueWork, persistent, grouped into runs by pipeline + index buffer): a visible object bumps its run's
 // counter and copies its command into the run's range of compactedCommands, so the run is drawn with
@@ -8,7 +8,6 @@
 // transparentCommands[s], with instanceCount 1 when visible and 0 otherwise, so draws keep their order.
 
 #include "gpu_shared.h"
-#include "scene_data.slang"
 
 // Same five 32-bit fields as VkDrawIndexedIndirectCommand (stride 20 bytes).
 struct DrawIndexedIndirectCommand {
@@ -25,7 +24,7 @@ struct DrawIndexedIndirectCommand {
 [[vk::binding(CULL_BINDING_STATS, 0)]] RWStructuredBuffer<uint> cullStats;                              // [0] visible surfaces, [1] visible triangles
 [[vk::binding(CULL_BINDING_COMPACTED, 0)]] RWStructuredBuffer<DrawIndexedIndirectCommand> compactedCommands;
 [[vk::binding(CULL_BINDING_RUN_COUNTS, 0)]] RWStructuredBuffer<uint> runCounts;                         // visible records written per opaque run
-[[vk::binding(CULL_BINDING_SCENE, 0)]] ConstantBuffer<SceneData> sceneData;
+[[vk::binding(CULL_BINDING_SCENE, 0)]] ConstantBuffer<GPUSceneData> sceneData;
 [[vk::binding(CULL_BINDING_OPAQUE_WORK, 0)]] StructuredBuffer<GPUCullWorkItem> opaqueWork;
 [[vk::binding(CULL_BINDING_TRANSPARENT_WORK, 0)]] StructuredBuffer<uint> transparentWork;               // object ids, far to near
 [[vk::binding(CULL_BINDING_TRANSPARENT_CMDS, 0)]] RWStructuredBuffer<DrawIndexedIndirectCommand> transparentCommands;

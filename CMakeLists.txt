@@ -29,13 +29,14 @@ enable_testing()
 add_subdirectory(exercises)
 
 file(MAKE_DIRECTORY "${PROJECT_SOURCE_DIR}/spirv")
-file(GLOB_RECURSE SLANG_SOURCE_FILES
+# Regenerate Ninja's dependencies when a shader or include is added, renamed, or removed.
+file(GLOB_RECURSE SLANG_SOURCE_FILES CONFIGURE_DEPENDS
     "${PROJECT_SOURCE_DIR}/shaders/*.slang"
     )
 
 # Shader-side includes. slangc's #include graph is not tracked, so every shader depends on every shader source
 # and shared header; a change to any of them rebuilds all shaders (there are only a few).
-file(GLOB SHADER_INCLUDE_FILES "${PROJECT_SOURCE_DIR}/shaders/*.h")
+file(GLOB SHADER_INCLUDE_FILES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/shaders/*.h")
 
 foreach(SLANG ${SLANG_SOURCE_FILES})
   message(STATUS "BUILDING SHADER")

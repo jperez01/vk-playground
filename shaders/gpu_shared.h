@@ -1,21 +1,28 @@
-// Definitions shared by C++ (included from shared/vk_types.h) and Slang (included from shaders/*.slang).
-// One definition, so field order cannot drift between the two languages. Keep to uint, float3, float4x4 and 64-bit
-// address fields; the GPU_* macros map each to its language's type.
+// CPU/GPU memory layouts shared by C++ and Slang. GPU_* macros map types and
+// let the host supply defaults without changing the shader declaration.
 #pragma once
 
 #ifdef __cplusplus
+#include <cstddef>
 #include <cstdint>
-#include <glm/vec3.hpp>
 #include <glm/mat4x4.hpp>
-#define GPU_UINT uint32_t
+#include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
+#define GPU_INT std::int32_t
+#define GPU_UINT std::uint32_t
 #define GPU_FLOAT3 glm::vec3
+#define GPU_FLOAT4 glm::vec4
 #define GPU_FLOAT4X4 glm::mat4
-#define GPU_ADDRESS uint64_t
+#define GPU_BUFFER_PTR(T) std::uint64_t
+#define GPU_HOST_DEFAULT(...) = {__VA_ARGS__}
 #else
+#define GPU_INT int
 #define GPU_UINT uint
 #define GPU_FLOAT3 float3
+#define GPU_FLOAT4 float4
 #define GPU_FLOAT4X4 float4x4
-#define GPU_ADDRESS uint64_t
+#define GPU_BUFFER_PTR(T) T*
+#define GPU_HOST_DEFAULT(...)
 #endif
 
 // Cull compute descriptor set (set 0 of the cull pipeline).
@@ -48,7 +55,7 @@ struct GPUCullWorkItem {
     GPU_UINT padding;
 };
 
-// Cull dispatch push constants. The frustum planes come from the scene uniform buffer (SceneData::frustumPlanes).
+// Cull dispatch push constants. Frustum planes come from GPUSceneData.
 // Threads [0, opaqueCount) take opaque work items, the next transparentCount take transparent work entries.
 struct GPUCullPushConstants {
     GPU_UINT opaqueCount;
@@ -57,10 +64,76 @@ struct GPUCullPushConstants {
     GPU_UINT padding1;
 };
 
+struct Vertex {
+    GPU_FLOAT3 position;
+    float uv_x;
+    GPU_FLOAT3 normal;
+    float uv_y;
+    GPU_FLOAT4 color;
+};
+
+struct GPUGLTFMaterial {
+    GPU_FLOAT4 colorFactors;
+    GPU_FLOAT4 metal_rough_factors;
+    GPU_INT colorTexID;
+    GPU_INT metalRoughTexID;
+    GPU_INT padding[2]; // Keep the host material array stride at 48 bytes.
+};
+
 // Per-object data read by the mesh and cull shaders, indexed by object id (= draw firstInstance).
 struct GPUObjectData {
     GPU_FLOAT4X4 worldMatrix;
     GPU_FLOAT4X4 normalMatrix;  // transpose(inverse(worldMatrix))
-    GPU_ADDRESS vertexBuffer;   // device address of the mesh's Vertex array
-    GPU_ADDRESS materialBuffer; // device address of its GLTFMaterialData
+    // Slang loads typed device pointers directly, without SPIR-V's Int64 capability.
+    GPU_BUFFER_PTR(Vertex) vertexBuffer;
+    GPU_BUFFER_PTR(GPUGLTFMaterial) materialBuffer;
 };
+
+struct GPUSceneData {
+    GPU_FLOAT4X4 view;
+    GPU_FLOAT4X4 proj;
+    GPU_FLOAT4X4 viewproj;
+    GPU_FLOAT4 ambientColor;
+    GPU_FLOAT4 sunlightDirection GPU_HOST_DEFAULT(1.0f, -0.5f, -1.0f, 0.0f); // w: sun power
+    GPU_FLOAT4 sunlightColor GPU_HOST_DEFAULT(1.0f, 1.0f, 1.0f, 0.0f);
+    GPU_FLOAT4 frustumPlanes[6]; // xyz: inward normal, w: offset; extractFrustumPlanes order
+};
+
+#undef GPU_INT
+#undef GPU_UINT
+#undef GPU_FLOAT3
+#undef GPU_FLOAT4
+#undef GPU_FLOAT4X4
+#undef GPU_BUFFER_PTR
+#undef GPU_HOST_DEFAULT
+
+#ifdef __cplusplus
+static_assert(sizeof(GPUObjectData) == 144);
+static_assert(offsetof(GPUObjectData, worldMatrix) == 0);
+static_assert(offsetof(GPUObjectData, normalMatrix) == 64);
+static_assert(offsetof(GPUObjectData, vertexBuffer) == 128);
+static_assert(offsetof(GPUObjectData, materialBuffer) == 136);
+
+static_assert(sizeof(Vertex) == 48);
+static_assert(offsetof(Vertex, position) == 0);
+static_assert(offsetof(Vertex, uv_x) == 12);
+static_assert(offsetof(Vertex, normal) == 16);
+static_assert(offsetof(Vertex, uv_y) == 28);
+static_assert(offsetof(Vertex, color) == 32);
+
+static_assert(sizeof(GPUGLTFMaterial) == 48);
+static_assert(offsetof(GPUGLTFMaterial, colorFactors) == 0);
+static_assert(offsetof(GPUGLTFMaterial, metal_rough_factors) == 16);
+static_assert(offsetof(GPUGLTFMaterial, colorTexID) == 32);
+static_assert(offsetof(GPUGLTFMaterial, metalRoughTexID) == 36);
+static_assert(offsetof(GPUGLTFMaterial, padding) == 40);
+
+static_assert(sizeof(GPUSceneData) == 336);
+static_assert(offsetof(GPUSceneData, view) == 0);
+static_assert(offsetof(GPUSceneData, proj) == 64);
+static_assert(offsetof(GPUSceneData, viewproj) == 128);
+static_assert(offsetof(GPUSceneData, ambientColor) == 192);
+static_assert(offsetof(GPUSceneData, sunlightDirection) == 208);
+static_assert(offsetof(GPUSceneData, sunlightColor) == 224);
+static_assert(offsetof(GPUSceneData, frustumPlanes) == 240);
+#endif
