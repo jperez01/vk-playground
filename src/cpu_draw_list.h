@@ -11,12 +11,14 @@
 // Per-frame CPU draw order. IDs index the same object table as the GPU draw path.
 class CpuDrawList {
 public:
-    // Returns the opaque draw order. With no frustum it borrows the scene's list directly.
-    // Valid until the next prepare() or scene rebuild.
-    std::span<const uint32_t> prepare(const GpuScene& scene, const glm::vec3& cameraPos,
-        const learning::FrustumPlanes* frustum);
+    // Borrows the scene's opaque IDs until the scene is rebuilt or released.
+    std::span<const uint32_t> prepareUnculled(const GpuScene& scene, const glm::vec3& cameraPos);
 
-    // View remains valid until the next prepare().
+    // Returns filtered opaque IDs until the next prepareFrustumCulled() call.
+    std::span<const uint32_t> prepareFrustumCulled(const GpuScene& scene, const glm::vec3& cameraPos,
+        const learning::FrustumPlanes& frustum);
+
+    // View remains valid until either preparation method is called again.
     auto transparentIds() const { return transparentSortKeys_ | std::views::values; }
 
 private:

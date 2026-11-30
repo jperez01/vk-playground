@@ -699,12 +699,11 @@ void VulkanEngine::writeSceneData()
 // CPU path: one direct indexed draw per visible surface. firstInstance is the object id.
 void VulkanEngine::drawGeometry(VkCommandBuffer cmd)
 {
-    const bool cpuCulling = cullMode == CullMode::Cpu;
-    const auto frustumPlanes = cpuCulling
-        ? learning::extractFrustumPlanes(sceneData.viewproj) : learning::FrustumPlanes{};
     const glm::vec3 cameraPos = glm::vec3(glm::inverse(sceneData.view)[3]);
     const auto& objects = gpuScene.objects();
-    const auto opaqueIds = cpuDrawList.prepare(gpuScene, cameraPos, cpuCulling ? &frustumPlanes : nullptr);
+    const auto opaqueIds = cullMode == CullMode::Cpu
+        ? cpuDrawList.prepareFrustumCulled(gpuScene, cameraPos, learning::extractFrustumPlanes(sceneData.viewproj))
+        : cpuDrawList.prepareUnculled(gpuScene, cameraPos);
     const auto transparentIds = cpuDrawList.transparentIds();
     stats.candidateSurfaces = static_cast<uint32_t>(objects.size());
     stats.culledSurfaces = stats.candidateSurfaces - static_cast<uint32_t>(
