@@ -81,6 +81,30 @@ GPUMeshBuffers UploadBatch::uploadMesh(std::span<uint32_t> indices, std::span<Ve
     return newSurface;
 }
 
+void UploadBatch::uploadBuffer(VkBuffer dst, const void* data, size_t size)
+{
+    AllocatedBuffer staging = vkutil::createBuffer(context.allocator, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vkutil::HOST_WRITE_MAPPED);
+    memcpy(staging.info.pMappedData, data, size);
+    VK_CHECK(vmaFlushAllocation(context.allocator, staging.allocation, 0, VK_WHOLE_SIZE));
+
+    VkBufferCopy copy{ 0, 0, size };
+    vkCmdCopyBuffer(cmd, staging.buffer, dst, 1, &copy);
+
+    // The fence retires staging memory; later submissions need the write visible to shader storage reads.
+    VkMemoryBarrier2 barrier{ .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2 };
+    barrier.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+    barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    barrier.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT
+        | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    barrier.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
+    VkDependencyInfo dependency{ .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
+    dependency.memoryBarrierCount = 1;
+    dependency.pMemoryBarriers = &barrier;
+    vkCmdPipelineBarrier2(cmd, &dependency);
+
+    stagingBuffers.push_back(std::move(staging));
+}
+
 AllocatedImage UploadBatch::uploadImage(void* data, VkExtent3D size, VkFormat format, VkImageUsageFlags usage, bool mipmapped)
 {
     size_t data_size = size.depth * size.width * size.height * 4;

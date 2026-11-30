@@ -151,7 +151,7 @@ struct GPUMeshBuffers {
 };
 
 // Per-surface data read by the mesh vertex/fragment shaders. Mirrors ObjectData in shaders/basic.slang.
-// Indexed by the draw's firstInstance, which is the surface's slot in draw order.
+// Indexed by the draw's firstInstance, which is the surface's object id in the persistent object table.
 struct GPUObjectData {
     glm::mat4 worldMatrix;
     glm::mat4 normalMatrix; // transpose(inverse(worldMatrix))

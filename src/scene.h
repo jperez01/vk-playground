@@ -1,4 +1,4 @@
-// Scene graph and draw-list types shared by the loaders and the renderer.
+// Scene graph types shared by the loaders and the renderer.
 
 #pragma once
 
@@ -35,22 +35,6 @@ struct MeshAsset {
     std::shared_ptr<GPUMeshBuffers> meshBuffers;
 };
 
-struct RenderObject {
-    uint32_t indexCount;
-    uint32_t firstIndex;
-    VkBuffer indexBuffer;
-
-    MaterialInstance* material;
-    Bounds bounds;
-    glm::mat4 transform;
-    VkDeviceAddress vertexBufferAddress;
-};
-
-struct DrawContext {
-    std::vector<RenderObject> OpaqueSurfaces;
-    std::vector<RenderObject> TransparentSurfaces;
-};
-
 // implementation of a drawable scene node.
 // the scene node can hold children and will also keep a transform to propagate
 // to them
@@ -71,20 +55,12 @@ struct Node {
         }
     }
 
-    virtual void Draw(const glm::mat4& topMatrix, DrawContext& ctx)
-    {
-        // draw children
-        for (auto& c : children) {
-            c->Draw(topMatrix, ctx);
-        }
-    }
+    virtual ~Node() = default;
 };
 
 struct MeshNode : public Node {
 
 	std::shared_ptr<MeshAsset> mesh;
-
-	virtual void Draw(const glm::mat4& topMatrix, DrawContext& ctx) override;
 };
 
 struct LoadedScene {
@@ -106,8 +82,6 @@ struct LoadedScene {
     AllocatedBuffer materialDataBuffer;
 
     ~LoadedScene() { clearAll(); };
-
-    void Draw(const glm::mat4& topMatrix, DrawContext& ctx);
 
 private:
 

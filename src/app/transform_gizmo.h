@@ -4,6 +4,7 @@
 #include <imgui.h>
 
 struct Node;
+class VulkanEngine;
 
 namespace Editor {
 
@@ -14,7 +15,7 @@ public:
     TransformOperation operation = TransformOperation::Translate;
     bool localSpace = false;
 
-    bool draw(Node* node, const glm::mat4& view, const glm::mat4& projection,
+    bool draw(VulkanEngine& engine, Node* node, const glm::mat4& view, const glm::mat4& projection,
         ImVec2 renderPosition, ImVec2 renderSize, ImVec2 clipPosition,
         ImVec2 clipSize, bool pointerAvailable);
     bool capturesMouse() const;
