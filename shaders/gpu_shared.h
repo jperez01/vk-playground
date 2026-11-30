@@ -7,11 +7,9 @@
 #include <glm/vec3.hpp>
 #define GPU_UINT uint32_t
 #define GPU_FLOAT3 glm::vec3
-#define GPU_CONSTANT constexpr
 #else
 #define GPU_UINT uint
 #define GPU_FLOAT3 float3
-#define GPU_CONSTANT static const
 #endif
 
 // Per object id, immutable between scene rebuilds: local bounds plus the draw's index range.
