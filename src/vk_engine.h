@@ -16,6 +16,7 @@
 #include <vk_mem_alloc.h>
  
 #include <camera.h>
+#include "cpu_draw_list.h"
 #include "scene.h"
 #include "gpu_profiler.h"
 #include "upload_batch.h"
@@ -258,11 +259,7 @@ private:
     // Culling pipeline and per-slot cull resources (Gpu mode only).
     GpuCuller gpuCuller;
 
-    // Object ids of this frame's CPU-path draw lists: opaque sorted by draw state, transparent far to near.
-    // They stay here (not in GpuScene) because only the CPU path builds them, per frame.
-    std::vector<uint32_t> cpuOpaqueVisibleIds;
-    std::vector<uint32_t> cpuTransparentVisibleIds;
-    DistanceKeys cpuTransparentSortKeys;
+    CpuDrawList cpuDrawList;
 
     // Waits for the GPU, then rebuilds the GpuScene and everything bound to it (cull buffers, object descriptors).
     void rebuildGpuScene();

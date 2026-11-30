@@ -12,6 +12,8 @@ add_executable (demo
   upload_batch.cpp
   frame_overlap.h
   surface_binder.h
+  cpu_draw_list.h
+  cpu_draw_list.cpp
   gpu_scene.h
   gpu_scene.cpp
   gpu_culler.h

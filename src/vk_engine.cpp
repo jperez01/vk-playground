@@ -696,7 +696,7 @@ void VulkanEngine::writeSceneData()
     VK_CHECK(vmaFlushAllocation(allocator, frame.sceneDataBuffer.allocation, 0, sizeof(GPUSceneData)));
 }
 
-// CPU path: frustum test, state sort, one direct indexed draw per visible surface. firstInstance is the object id.
+// CPU path: one direct indexed draw per visible surface. firstInstance is the object id.
 void VulkanEngine::drawGeometry(VkCommandBuffer cmd)
 {
     const bool cpuCulling = cullMode == CullMode::Cpu;
@@ -704,25 +704,12 @@ void VulkanEngine::drawGeometry(VkCommandBuffer cmd)
         ? learning::extractFrustumPlanes(sceneData.viewproj) : learning::FrustumPlanes{};
     const glm::vec3 cameraPos = glm::vec3(glm::inverse(sceneData.view)[3]);
     const auto& objects = gpuScene.objects();
+    cpuDrawList.prepare(objects, cameraPos, cpuCulling ? &frustumPlanes : nullptr);
+    const auto opaqueIds = cpuDrawList.opaqueIds();
+    const auto transparentIds = cpuDrawList.transparentIds();
     stats.candidateSurfaces = static_cast<uint32_t>(objects.size());
-
-    cpuOpaqueVisibleIds.clear();
-    cpuTransparentVisibleIds.clear();
-    for (uint32_t id = 0; id < objects.size(); id++) {
-        const GpuSceneObject& obj = objects[id];
-        if (cpuCulling) {
-            const auto bounds = learning::computeWorldBounds(
-                obj.bounds.origin, obj.bounds.extents, obj.world);
-            if (!learning::isBoxPotentiallyVisible(bounds.center, bounds.halfExtents, frustumPlanes))
-                continue;
-        }
-        (obj.transparent ? cpuTransparentVisibleIds : cpuOpaqueVisibleIds).push_back(id);
-    }
     stats.culledSurfaces = stats.candidateSurfaces - static_cast<uint32_t>(
-        cpuOpaqueVisibleIds.size() + cpuTransparentVisibleIds.size());
-
-    sortByDrawState(cpuOpaqueVisibleIds, objects);
-    sortFarToNear(cpuTransparentVisibleIds, objects, cameraPos, cpuTransparentSortKeys);
+        opaqueIds.size() + transparentIds.size());
 
     stats.drawcallCount = 0;
     stats.triangleCount = 0;
@@ -738,10 +725,10 @@ void VulkanEngine::drawGeometry(VkCommandBuffer cmd)
 
     recordMeshPasses(cmd, getCurrentFrame().globalDescriptor, editorGuides, sceneData.viewproj, drawExtent,
         [&](SurfaceBinder& binder) {
-            for (uint32_t objectId : cpuOpaqueVisibleIds) draw(binder, objectId);
+            for (uint32_t objectId : opaqueIds) draw(binder, objectId);
         },
         [&](SurfaceBinder& binder) {
-            for (const auto& [distance, objectId] : cpuTransparentSortKeys) draw(binder, objectId);
+            for (uint32_t objectId : transparentIds) draw(binder, objectId);
         });
     stats.apiDrawCalls = drawCalls;
 }
