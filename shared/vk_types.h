@@ -10,9 +10,6 @@
 
 #include <fmt/core.h>
 
-#include <glm/mat4x4.hpp>
-#include <glm/vec4.hpp>
-
 #include "../shaders/gpu_shared.h"
 
 
@@ -102,25 +99,6 @@ struct AllocatedBuffer {
     }
 };
 
-struct GPUGLTFMaterial {
-    glm::vec4 colorFactors;
-    glm::vec4 metal_rough_factors;
-    int colorTexID;
-    int metalRoughTexID;
-    int padding[2];
-};
-
-
-struct GPUSceneData {
-    glm::mat4 view;
-    glm::mat4 proj;
-    glm::mat4 viewproj;
-    glm::vec4 ambientColor;
-    glm::vec4 sunlightDirection = {1.0f, -0.5f, -1.0f, 0.0f}; // w for sun power
-    glm::vec4 sunlightColor = {1.0f, 1.0f, 1.0f, 0.0f};
-    glm::vec4 frustumPlanes[6]; // xyz: inward normal, w: offset; learning::extractFrustumPlanes(viewproj) order
-};
-
 enum class MaterialPass :uint8_t {
     MainColor,
     Transparent,
@@ -135,14 +113,6 @@ struct MaterialInstance {
     VkDeviceAddress materialBuffer;
     MaterialPass passType;
 };
-struct Vertex {
-
-	glm::vec3 position;
-	float uv_x;
-	glm::vec3 normal;
-	float uv_y;
-	glm::vec4 color;
-};
 
 // holds the resources needed for a mesh
 struct GPUMeshBuffers {
@@ -151,9 +121,6 @@ struct GPUMeshBuffers {
     AllocatedBuffer vertexBuffer;
     VkDeviceAddress vertexBufferAddress;
 };
-
-// GPUObjectData is defined in shaders/gpu_shared.h, shared with the mesh and cull shaders; its size is asserted here.
-static_assert(sizeof(GPUObjectData) == 144, "GPUObjectData must stay 144 bytes; see gpu_shared.h");
 
 // GPU frustum culling structs (GPUCullData, GPUCullWorkItem, GPUCullPushConstants) are defined once in
 // shaders/gpu_shared.h, which the Slang cull shader also includes. Their sizes are asserted here.
