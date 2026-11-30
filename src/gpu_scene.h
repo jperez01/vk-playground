@@ -14,6 +14,8 @@
 #include <utility>
 #include <vector>
 
+#include <rendering_math.h>
+
 #include "frame_overlap.h"
 #include "scene.h"
 #include "upload_batch.h"
@@ -32,6 +34,7 @@ struct GpuSceneObject {
     VkDeviceAddress materialAddress;
     VkDeviceAddress vertexAddress;
     glm::mat4 world;               // cached node->worldTransform; refreshed when the object is dirty
+    learning::WorldBounds worldBounds; // CPU culling cache; refreshed together with world
 };
 
 struct NodeObjectRange {
@@ -73,8 +76,8 @@ public:
     // Marks every object of `node` and its descendants for re-upload of world/normal matrices.
     void markTransformsDirty(const Node& node);
 
-    // Refreshes dirty objects' cached world matrices and copies their GPUObjectData into the object buffer through
-    // slot's staging buffer. Records outside vkCmdBeginRendering, before anything that reads the buffer in this submission.
+    // Refreshes cached world transforms and bounds, and records the GPU object-buffer copies
+    // through the slot's staging buffer, outside rendering and before any reads in this submission.
     // The slot's previous GPU use must have been waited on.
     void flushDirty(VkCommandBuffer cmd, uint32_t slot);
 

@@ -7,8 +7,7 @@ void filterVisible(std::span<const uint32_t> ids, const std::vector<GpuSceneObje
 {
     visibleIds.clear();
     for (uint32_t id : ids) {
-        const auto& obj = objects[id];
-        const auto bounds = learning::computeWorldBounds(obj.bounds.origin, obj.bounds.extents, obj.world);
+        const auto& bounds = objects[id].worldBounds;
         if (learning::isBoxPotentiallyVisible(bounds.center, bounds.halfExtents, frustum))
             visibleIds.push_back(id);
     }
