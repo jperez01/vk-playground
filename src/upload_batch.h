@@ -27,6 +27,8 @@ public:
     UploadBatch& operator=(const UploadBatch&) = delete;
 
     GPUMeshBuffers uploadMesh(std::span<uint32_t> indices, std::span<Vertex> vertices);
+    // Copies `size` bytes into the start of `dst` (needs TRANSFER_DST usage) and makes them visible to shader storage reads.
+    void uploadBuffer(VkBuffer dst, const void* data, size_t size);
     AllocatedImage uploadImage(void* data, VkExtent3D size, VkFormat format, VkImageUsageFlags usage, bool mipmapped);
     void submitAndWait();
 

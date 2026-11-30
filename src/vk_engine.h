@@ -46,37 +46,56 @@ struct ComputeEffect {
 	ComputePushConstants data;
 };
 
+// One drawable surface of a MeshNode in the persistent GPU scene. The object's id is its index in
+// VulkanEngine::gpuObjects and its slot in the device-local object buffer; draws pass it as firstInstance.
+// Surfaces of one MeshNode are contiguous (see NodeObjectRange). Rebuilt only when the scene structure changes.
+struct GpuSceneObject {
+    const Node* node;              // owning node; the scene keeps it alive until the next rebuild
+    MaterialPipeline* pipeline;
+    VkBuffer indexBuffer;
+    uint32_t indexCount;
+    uint32_t firstIndex;
+    bool transparent;
+    Bounds bounds;                 // local space
+    VkDeviceAddress materialAddress;
+    VkDeviceAddress vertexAddress;
+    glm::mat4 world;               // cached node->worldTransform; refreshed when the object is dirty
+};
+
+struct NodeObjectRange {
+    uint32_t first;
+    uint32_t count;
+};
+
 // A maximal run of consecutive draw slots sharing pipeline and index buffer, submitted as one indirect call.
 // Opaque runs are compacted by the culling shader (countIndex selects their visible-record counter);
 // transparent runs keep their slots and are drawn in place so back-to-front order survives.
 struct GpuDrawRun {
-    const RenderObject* first; // representative surface for state binding
+    MaterialPipeline* pipeline;
+    VkBuffer indexBuffer;
     uint32_t start;            // first slot / record of the run
     uint32_t length;           // records in the run
-    uint32_t countIndex;       // run counter index, or GPU_CULL_IN_PLACE
+    uint32_t countIndex;       // opaque runs: visible-record counter index; unused for transparent runs
 };
 
 struct FrameData {
 	VkSemaphore swapchainSemaphore;
 	uint64_t frameTimelineValue {0};
     AllocatedBuffer sceneDataBuffer;
-    // World-space bounds for GPU culling; slot i matches indirect record i. Same capacity as indirectBuffer.
-    AllocatedBuffer cullBoundsBuffer;
-    // Binds cullBoundsBuffer (0) and indirectBuffer (1) for the culling compute pass. Rewritten on growth.
+    // Binds the cull pass's buffers for this slot (bindings listed in initDescriptors). Rewritten by rebuildGpuScene.
     VkDescriptorSet cullDescriptor { VK_NULL_HANDLE };
-    // VkDrawIndexedIndirectCommand records for GPU culling: one per candidate slot, in draw order.
-    // The CPU writes everything except instanceCount; the culling shader writes that every dispatch.
-    // Safe to rewrite after beginFrame waits on frameTimelineValue.
-    AllocatedBuffer indirectBuffer;
-    // Compacted visible records of opaque runs (GPU-written, drawn with indirect count); same capacity as indirectBuffer.
+    // Compacted visible records of the opaque runs (GPU-written, drawn with indirect count); one record per opaque object.
     AllocatedBuffer compactedBuffer;
-    // One uint per compacted run: visible records the shader wrote. GPU-only; cleared with vkCmdFillBuffer before every dispatch.
+    // One uint per opaque run: visible records the shader wrote. GPU-only; cleared with vkCmdFillBuffer before every dispatch.
     AllocatedBuffer runCountBuffer;
-    // GPUObjectData per drawn surface (storage buffer, binding 2 of globalDescriptor), indexed by draw-order slot.
-    // Safe to rewrite after beginFrame waits on frameTimelineValue; rebound on growth.
-    AllocatedBuffer objectBuffer;
-    uint32_t objectCapacity { 0 };
-    uint32_t indirectCapacity { 0 };
+    // Object ids of this frame's transparent objects, far to near. Host-written before submit; one uint per transparent object.
+    AllocatedBuffer transparentWorkBuffer;
+    // One VkDrawIndexedIndirectCommand per transparent object, written by the cull shader (instanceCount 0/1).
+    AllocatedBuffer transparentCommandBuffer;
+    // Host-visible source of this frame's dirty-object uploads into the persistent object buffer.
+    // Safe to rewrite after beginFrame waits on frameTimelineValue; grows by doubling.
+    AllocatedBuffer objectStaging;
+    uint32_t objectStagingCapacity { 0 }; // in GPUObjectData entries
     // GPUCullStats written by the culling shader. GPU-only; cleared with vkCmdFillBuffer before every dispatch.
     AllocatedBuffer cullStatsBuffer;
     // Host-readable copy of cullStatsBuffer, written by vkCmdCopyBuffer after the dispatch.
@@ -240,7 +259,17 @@ public:
 	VkSampler defaultSamplerLinear;
 	VkSampler defaultSamplerNearest;
 	
-    DrawContext drawCommands;
+    // Persistent object table: one entry per (MeshNode, surface), indexed by object id.
+    std::vector<GpuSceneObject> gpuObjects;
+    // GPUObjectData per object (storage buffer, binding 2 of every globalDescriptor), device-local.
+    // Sized exactly to gpuObjects (minimum one entry so the descriptor is always valid).
+    AllocatedBuffer objectBuffer;
+    // Persistent cull inputs, rebuilt with the table (device-local, minimum one element):
+    // GPUCullData per object id, and GPUCullWorkItem per opaque object in draw order.
+    AllocatedBuffer cullDataBuffer;
+    AllocatedBuffer opaqueWorkBuffer;
+    // Bumped whenever a scene is loaded or replaced; updateScene rebuilds the table on a mismatch.
+    uint64_t sceneStructureVersion { 0 };
     GPUSceneData sceneData;
 
     EngineStats stats;
@@ -267,10 +296,9 @@ public:
     bool resizeSwapchain();
 
     FrameData& getCurrentFrame();
-    // Ensures the current slot's indirect buffer holds at least `records` commands.
-    // Replacing it defers destruction until the timeline retires earlier uses.
-    void ensureIndirectCapacity(uint32_t records);
-    void ensureObjectCapacity(FrameData& frame, uint32_t records);
+    // Marks every object of `node` and its descendants for re-upload of world/normal matrices.
+    // Call after changing the node's transform and refreshing the subtree's worldTransform.
+    void markTransformsDirty(const Node& node);
     uint32_t getCurrentFrameSlot() const { return frameNumber % FRAME_OVERLAP; }
 
     PFN_vkCmdPushDescriptorSetKHR vkCmdPushDescriptorSetKHR;
@@ -283,15 +311,27 @@ public:
     VkPresentModeKHR presentMode { VK_PRESENT_MODE_FIFO_KHR };
     bool freezeRendering{false};
 private:
+    uint64_t gpuSceneVersion { 0 }; // sceneStructureVersion the table was built for
+    std::unordered_map<const Node*, NodeObjectRange> nodeObjectRanges;
+    std::vector<uint8_t> objectDirtyFlags; // per object id; dedupes dirtyObjects
+    std::vector<uint32_t> dirtyObjects;
+    // Object ids of this frame's draw lists. CPU path: opaque sorted by state, transparent far to near.
+    // GPU path: only transparentDraws (far to near); opaque work is persistent.
     std::vector<uint32_t> opaqueDrawIndices;
     std::vector<std::pair<float, uint32_t>> transparentDraws;
-    // Slots produced by prepareGpuCulling() this frame; 0 when GPU culling is off or nothing is a candidate.
+    // Opaque runs over opaqueWorkBuffer order, computed by rebuildGpuScene.
+    std::vector<GpuDrawRun> opaqueRuns;
+    uint32_t opaqueCount { 0 };
+    std::vector<uint32_t> transparentObjectIds; // transparent object ids in table order, for per-frame sorting
+    // This frame's transparent runs over transparentCommandBuffer, rebuilt by prepareGpuCulling.
+    std::vector<GpuDrawRun> transparentRuns;
+    // Work items of the dispatch prepared this frame (opaque + transparent); 0 when nothing is dispatched.
     uint32_t gpuCullSlotCount { 0 };
-    std::vector<GpuDrawRun> gpuDrawRuns;
-    uint32_t gpuCompactedRunCount { 0 };
     uint32_t prepareGpuCulling();
+    void rebuildGpuScene();
+    void flushDirtyObjects(VkCommandBuffer cmd);
     void sortOpaqueDrawIndices();
-    void recordGpuCullDispatch(VkCommandBuffer cmd, uint32_t slotCount);
+    void recordGpuCullDispatch(VkCommandBuffer cmd, uint32_t opaqueItems, uint32_t transparentItems);
     void writeSceneData();
     void drawGeometryGpuCulled(VkCommandBuffer cmd);
     void collectGpuCullStats();

@@ -332,6 +332,7 @@ void Editor::handleUi(VulkanEngine* engine, Camera& camera)
                     const auto source = std::filesystem::absolute(*path).lexically_normal().string();
                     if (auto scene = loadModel(engine, source)) {
                         engine->loadedScenes[source] = *scene;
+                        engine->sceneStructureVersion++;
                         state.selectedFile = source;
                         state.selectedNode.reset();
                     } else {
@@ -407,7 +408,7 @@ void Editor::handleUi(VulkanEngine* engine, Camera& camera)
     gizmoProjection[1][1] *= -1.f;
     for (int column = 0; column < 4; ++column)
         gizmoProjection[column][2] = gizmoProjection[column][3] - gizmoProjection[column][2];
-    state.transformGizmo.draw(selected.get(), camera.getViewMatrix(), gizmoProjection,
+    state.transformGizmo.draw(*engine, selected.get(), camera.getViewMatrix(), gizmoProjection,
         viewport->Pos, viewport->Size, clipPosition, clipSize,
         !Editor::orientationWidgetCapturesMouse());
     state.focusPrimaryPanes = false;

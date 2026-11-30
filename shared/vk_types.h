@@ -151,7 +151,7 @@ struct GPUMeshBuffers {
 };
 
 // Per-surface data read by the mesh vertex/fragment shaders. Mirrors ObjectData in shaders/basic.slang.
-// Indexed by the draw's firstInstance, which is the surface's slot in draw order.
+// Indexed by the draw's firstInstance, which is the surface's object id in the persistent object table.
 struct GPUObjectData {
     glm::mat4 worldMatrix;
     glm::mat4 normalMatrix; // transpose(inverse(worldMatrix))
@@ -160,9 +160,10 @@ struct GPUObjectData {
 };
 static_assert(sizeof(GPUObjectData) == 144, "must match the ObjectData stride in basic.slang");
 
-// GPU frustum culling structs (GPUCullObject, GPUCullPushConstants, GPU_CULL_IN_PLACE) are defined once in
+// GPU frustum culling structs (GPUCullData, GPUCullWorkItem, GPUCullPushConstants) are defined once in
 // shaders/gpu_shared.h, which the Slang cull shader also includes. Their sizes are asserted here.
-static_assert(sizeof(GPUCullObject) == 32, "GPUCullObject must stay 32 bytes; see gpu_shared.h");
+static_assert(sizeof(GPUCullData) == 32, "GPUCullData must stay 32 bytes; see gpu_shared.h");
+static_assert(sizeof(GPUCullWorkItem) == 16, "four uints");
 static_assert(sizeof(GPUCullPushConstants) == 16, "four uints");
 
 // Counters the culling shader accumulates with atomics, one pair per frame slot.
