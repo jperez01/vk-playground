@@ -704,8 +704,7 @@ void VulkanEngine::drawGeometry(VkCommandBuffer cmd)
         ? learning::extractFrustumPlanes(sceneData.viewproj) : learning::FrustumPlanes{};
     const glm::vec3 cameraPos = glm::vec3(glm::inverse(sceneData.view)[3]);
     const auto& objects = gpuScene.objects();
-    cpuDrawList.prepare(objects, cameraPos, cpuCulling ? &frustumPlanes : nullptr);
-    const auto opaqueIds = cpuDrawList.opaqueIds();
+    const auto opaqueIds = cpuDrawList.prepare(gpuScene, cameraPos, cpuCulling ? &frustumPlanes : nullptr);
     const auto transparentIds = cpuDrawList.transparentIds();
     stats.candidateSurfaces = static_cast<uint32_t>(objects.size());
     stats.culledSurfaces = stats.candidateSurfaces - static_cast<uint32_t>(

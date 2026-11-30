@@ -52,7 +52,7 @@ uint32_t appendToRun(std::vector<GpuDrawRun>& runs, const GpuSceneObject& o, uin
     return static_cast<uint32_t>(runs.size() - 1);
 }
 
-void sortByDrawState(std::span<uint32_t> ids, const std::vector<GpuSceneObject>& objects)
+static void sortByDrawState(std::span<uint32_t> ids, const std::vector<GpuSceneObject>& objects)
 {
     std::sort(ids.begin(), ids.end(), [&](const auto& iA, const auto& iB) {
         const GpuSceneObject& A = objects[iA];
@@ -108,19 +108,18 @@ void GpuScene::collectObjects(const SceneMap& scenes)
 // Opaque work: every opaque object in (pipeline, index buffer) order, grouped into runs once per rebuild.
 std::vector<GPUCullWorkItem> GpuScene::buildOpaqueWork()
 {
-    std::vector<uint32_t> opaqueIds;
+    opaqueIds_.clear();
     transparentIds_.clear();
     for (uint32_t id = 0; id < objects_.size(); id++) {
-        (objects_[id].transparent ? transparentIds_ : opaqueIds).push_back(id);
+        (objects_[id].transparent ? transparentIds_ : opaqueIds_).push_back(id);
     }
-    sortByDrawState(opaqueIds, objects_);
-    opaqueCount_ = static_cast<uint32_t>(opaqueIds.size());
+    sortByDrawState(opaqueIds_, objects_);
 
     opaqueRuns_.clear();
     std::vector<GPUCullWorkItem> opaqueWork;
-    opaqueWork.reserve(opaqueCount_);
-    for (uint32_t item = 0; item < opaqueCount_; item++) {
-        const uint32_t id = opaqueIds[item];
+    opaqueWork.reserve(opaqueIds_.size());
+    for (uint32_t item = 0; item < opaqueCount(); item++) {
+        const uint32_t id = opaqueIds_[item];
         const uint32_t run = appendToRun(opaqueRuns_, objects_[id], item);
         opaqueWork.push_back({ id, run, opaqueRuns_[run].start, 0 });
     }
@@ -135,7 +134,7 @@ void GpuScene::uploadPersistentBuffers(UploadContext& upload, std::span<const GP
     objectBuffer_ = vkutil::createBuffer(allocator_, sizeof(GPUObjectData) * entries, deviceStorage);
     cullDataBuffer_ = vkutil::createBuffer(allocator_, sizeof(GPUCullData) * entries, deviceStorage);
     opaqueWorkBuffer_ = vkutil::createBuffer(allocator_,
-        sizeof(GPUCullWorkItem) * std::max<size_t>(opaqueCount_, 1), deviceStorage);
+        sizeof(GPUCullWorkItem) * std::max<size_t>(opaqueIds_.size(), 1), deviceStorage);
 
     if (objects_.empty()) return;
 
@@ -150,7 +149,7 @@ void GpuScene::uploadPersistentBuffers(UploadContext& upload, std::span<const GP
     UploadBatch batch(upload);
     batch.uploadBuffer(objectBuffer_.buffer, objectData.data(), sizeof(GPUObjectData) * objectData.size());
     batch.uploadBuffer(cullDataBuffer_.buffer, cullData.data(), sizeof(GPUCullData) * cullData.size());
-    if (opaqueCount_ > 0) {
+    if (!opaqueWork.empty()) {
         batch.uploadBuffer(opaqueWorkBuffer_.buffer, opaqueWork.data(), sizeof(GPUCullWorkItem) * opaqueWork.size());
     }
     batch.submitAndWait();
@@ -225,7 +224,7 @@ void GpuScene::release()
     dirtyIds_.clear();
     opaqueRuns_.clear();
     transparentIds_.clear();
-    opaqueCount_ = 0;
+    opaqueIds_.clear();
     objectBuffer_ = {};
     cullDataBuffer_ = {};
     opaqueWorkBuffer_ = {};
