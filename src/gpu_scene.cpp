@@ -7,6 +7,12 @@
 
 namespace {
 
+void refreshWorldTransform(GpuSceneObject& object)
+{
+    object.world = object.node->worldTransform;
+    object.worldBounds = learning::computeWorldBounds(object.bounds.origin, object.bounds.extents, object.world);
+}
+
 GPUObjectData makeObjectData(const GpuSceneObject& o)
 {
     return { o.world, glm::transpose(glm::inverse(o.world)), o.vertexAddress, o.materialAddress };
@@ -29,8 +35,8 @@ void appendNodeObjects(const Node& node, std::vector<GpuSceneObject>& objects,
                 .transparent = s.material->data.passType == MaterialPass::Transparent,
                 .bounds = s.bounds,
                 .materialAddress = s.material->data.materialBuffer,
-                .vertexAddress = mesh.meshBuffers->vertexBufferAddress,
-                .world = node.worldTransform });
+                .vertexAddress = mesh.meshBuffers->vertexBufferAddress });
+            refreshWorldTransform(objects.back());
         }
         if (!mesh.surfaces.empty()) {
             ranges[&node] = { first, static_cast<uint32_t>(mesh.surfaces.size()) };
@@ -192,7 +198,7 @@ void GpuScene::flushDirty(VkCommandBuffer cmd, uint32_t slot)
     for (size_t i = 0; i < count; i++) {
         const uint32_t id = dirtyIds_[i];
         GpuSceneObject& object = objects_[id];
-        object.world = object.node->worldTransform;
+        refreshWorldTransform(object);
         staged[i] = makeObjectData(object);
         // Staging is packed in id order, so adjacent ids make adjacent source ranges too.
         if (!copyRegions_.empty() && copyRegions_.back().dstOffset + copyRegions_.back().size == id * stride) {
