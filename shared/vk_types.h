@@ -13,6 +13,8 @@
 #include <glm/mat4x4.hpp>
 #include <glm/vec4.hpp>
 
+#include "../shaders/gpu_shared.h"
+
 
 
 // forward declarations for RAII cleanup (defined in vk_deletion_queue.cpp)
@@ -114,6 +116,7 @@ struct GPUSceneData {
     glm::vec4 ambientColor;
     glm::vec4 sunlightDirection = {1.0f, -0.5f, -1.0f, 0.0f}; // w for sun power
     glm::vec4 sunlightColor = {1.0f, 1.0f, 1.0f, 0.0f};
+    glm::vec4 frustumPlanes[6]; // xyz: inward normal, w: offset; learning::extractFrustumPlanes(viewproj) order
 };
 
 enum class MaterialPass :uint8_t {
@@ -151,30 +154,16 @@ struct GPUMeshBuffers {
 // Indexed by the draw's firstInstance, which is the surface's slot in draw order.
 struct GPUObjectData {
     glm::mat4 worldMatrix;
+    glm::mat4 normalMatrix; // transpose(inverse(worldMatrix))
     VkDeviceAddress vertexBuffer;
     VkDeviceAddress materialBuffer;
 };
-static_assert(sizeof(GPUObjectData) == 80, "must match the ObjectData stride in basic.slang");
+static_assert(sizeof(GPUObjectData) == 144, "must match the ObjectData stride in basic.slang");
 
-// GPU frustum culling data. Mirrored in shaders/frustum_cull_comp.slang; change both together.
-// One GPUCullObject per draw-surface slot; slot i describes the same surface as indirect record i.
-constexpr uint32_t GPU_CULL_IN_PLACE = 0xFFFFFFFFu;
-struct GPUCullObject {
-    glm::vec3 center;      // world-space box center
-    uint32_t runIndex;     // compacted run (index into the run counters) or GPU_CULL_IN_PLACE
-    glm::vec3 halfExtents; // nonnegative world-space half-sizes
-    uint32_t runStart;     // first record of the slot's run in the compacted command buffer
-};
-static_assert(sizeof(GPUCullObject) == 32, "must match CullObject stride in frustum_cull_comp.slang");
-
-// Push constants for the culling dispatch (112 bytes, within the 128-byte guaranteed minimum).
-struct GPUCullPushConstants {
-    glm::vec4 planes[6];   // xyz: inward normal; w: offset. Order matches learning::extractFrustumPlanes.
-    uint32_t objectCount;  // number of valid slots this dispatch
-    uint32_t padding[3];
-};
-static_assert(sizeof(GPUCullPushConstants) == 112, "must match CullParams in frustum_cull_comp.slang");
-static_assert(offsetof(GPUCullPushConstants, objectCount) == 96, "objectCount follows six float4 planes");
+// GPU frustum culling structs (GPUCullObject, GPUCullPushConstants, GPU_CULL_IN_PLACE) are defined once in
+// shaders/gpu_shared.h, which the Slang cull shader also includes. Their sizes are asserted here.
+static_assert(sizeof(GPUCullObject) == 32, "GPUCullObject must stay 32 bytes; see gpu_shared.h");
+static_assert(sizeof(GPUCullPushConstants) == 16, "four uints");
 
 // Counters the culling shader accumulates with atomics, one pair per frame slot.
 // The CPU reads them back after that slot's timeline wait, so stats lag the current frame.

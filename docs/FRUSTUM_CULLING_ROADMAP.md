@@ -49,25 +49,25 @@ Loader `Bounds::extents` are already half-extents. `RenderObject::transform` inc
 
 The previous engine-local sphere culling and plane extraction helpers have been removed. This is a clean cutover, not a second independent implementation to maintain.
 
-### GPU culling path (`View -> GPU culling`)
+### GPU culling path (`View -> Culling -> GPU frustum`)
 
-`VulkanEngine::useGpuCulling` selects `drawGeometryGpuCulled` instead of `drawGeometry` at one call site in `recordGeometryPass`. The CPU path contains no GPU branches.
+`VulkanEngine::cullMode` (`CullMode::None`, `Cpu`, `Gpu`; View → Culling) selects `drawGeometryGpuCulled` for `Gpu` and `drawGeometry` otherwise, at one call site in `recordGeometryPass`. The CPU path contains no GPU branches.
 
 1. `prepareGpuCulling` builds unculled, sorted opaque and transparent lists, then walks them in draw order. Slot `s` is the `s`-th surface drawn: all opaque first, then transparent far to near. For each slot it writes world bounds (`computeWorldBounds`) into `cullBoundsBuffer` and a `VkDrawIndexedIndirectCommand` into `indirectBuffer`, both per frame slot, then flushes them.
-2. `recordGpuCullDispatch` pushes the six planes, dispatches `shaders/frustum_cull_comp.slang` (one thread per slot, workgroup size 64), then records one barrier from compute shader write to draw-indirect read and one to host read of the counters. It runs before `vkCmdBeginRendering` because a dispatch cannot be recorded inside a rendering instance.
+2. `recordGpuCullDispatch` clears the device-local stats and run counters with `vkCmdFillBuffer` (clear → compute barrier), pushes the slot count, and dispatches `shaders/frustum_cull_comp.slang` (one thread per slot, workgroup size 64). One barrier makes the shader writes visible to the draw-indirect reads and to a `vkCmdCopyBuffer` of the stats into the host-readable `cullStatsReadback`; a final barrier makes that copy visible to host reads. It runs before `vkCmdBeginRendering` because a dispatch cannot be recorded inside a rendering instance. The shader reads the frustum planes from the scene uniform buffer (SceneData::frustumPlanes, filled in updateScene).
 3. For in-place (transparent) slots the shader writes `instanceCount = 0` or `1` every dispatch. For compacted (opaque) slots a visible surface copies its record into `compactedBuffer` at `runStart + atomicAdd(runCounts[run])`. Every visible surface also bumps the visible draw/triangle counters.
 4. `prepareGpuCulling` groups consecutive slots sharing pipeline and index buffer into `GpuDrawRun`s (opaque runs compacted, transparent runs in place). `drawGeometryGpuCulled` draws each opaque run with one `vkCmdDrawIndexedIndirectCount` (records from `compactedBuffer`, count from `runCountBuffer`, max count = run length) and each transparent run with one `vkCmdDrawIndexedIndirect` over its fixed slots. It does not re-sort; a mismatch between listed surfaces and slots aborts. See Milestone D for the object-data buffer and `firstInstance` object IDs it relies on.
 5. `collectGpuCullStats` publishes a frame slot's counters the next time that slot is used, after `beginFrame`'s timeline wait, so the read does not stall. The Stats window therefore shows the shader's visible draw and triangle counts two frames late. The CPU never learns per-surface decisions.
 
-The CPU **Frustum culling** toggle is ignored in this mode. The CPU/GPU layouts (`GPUCullObject`, `GPUCullPushConstants`, `GPUCullStats`, `GPUObjectData`) live in `shared/vk_types.h` with size assertions; the Slang structs must change with them. Hidden surfaces still occupy a zero-instance record: draw submission is batched, but the GPU still walks every slot.
+In this mode the CPU visibility test is skipped. `GPUCullObject`, `GPUCullPushConstants` and `GPU_CULL_IN_PLACE` are defined once in `shaders/gpu_shared.h`, included by C++ and Slang; `GPUCullStats` and `GPUObjectData` live in `shared/vk_types.h` with size assertions, and their Slang counterparts must change with them. Hidden transparent surfaces still occupy a zero-instance record; hidden opaque surfaces are dropped by compaction.
 
 ### Controls and diagnostics
 
-- **View -> Frustum culling:** default enabled; disabling it bypasses bounds/visibility work and submits all candidate surfaces.
+- **View -> Culling:** CPU frustum is the default; None bypasses bounds/visibility work and submits all candidate surfaces.
 - **Stats -> culled surfaces:** rejected surfaces / candidate surfaces, not scene-node counts.
 - Existing draw and triangle counters show the resulting submission workload.
-- `EngineStats::candidateSurfaces` and `culledSurfaces` hold the counts; `VulkanEngine::frustumCullingEnabled` controls the path.
-- **View -> GPU culling:** default off. With it on, Stats draw calls, triangles, and culled/candidate surfaces come from the shader's counters, two frames late. For about two frames after enabling it, Stats still show earlier CPU values. Draw calls then means visible draws, not API calls.
+- `EngineStats::candidateSurfaces` and `culledSurfaces` hold the counts; `VulkanEngine::cullMode` (`None` or `Cpu`) controls the path.
+- **View -> Culling -> GPU frustum:** with it selected, Stats draw calls, triangles, and culled/candidate surfaces come from the shader's counters, two frames late. For about two frames after switching to it, Stats still show earlier CPU values. Draw calls then means visible draws, not API calls.
 
 The renderer still draws across the full window underneath opaque editor panes. Do not assume the central dock opening defines the projection/frustum independently.
 
@@ -199,14 +199,15 @@ This stage turns a working GPU-culling path into a potential submission optimiza
 
 ### Work
 
-- [x] Group draws by compatible state: the GPU path sorts opaque surfaces by (pipeline, index buffer) and merges consecutive slots with the same pair into one multi-draw. Materials no longer affect draw state; they are read through the object buffer and the bindless texture array. The CPU reference path is unchanged (one draw per surface, sorted by material then index buffer). Transparent surfaces use the same run merging; draws inside one multi-draw execute in order, so back-to-front order is preserved.
-- [x] Replace per-draw push constants with an object-data lookup: `GPUObjectData` (world matrix, vertex buffer address, material address; 80 bytes) in a per-frame-slot storage buffer at binding 2 of `globalDescriptor`. The mesh pipeline layout has no push constants. Both the CPU and GPU paths use it.
-- [x] Object-ID strategy: `firstInstance` carries the surface's draw-order slot; the vertex shader reads `objects[SV_StartInstanceLocation]` and forwards the index to the fragment shader as a flat varying. The same slot indexes `cullBoundsBuffer`, the indirect records and `objectBuffer`.
+- [x] Group draws by compatible state: both paths sort opaque surfaces by (pipeline, index buffer), and `SurfaceBinder` rebinds only when the pipeline or index buffer changes. The GPU path merges consecutive slots with the same pair into one multi-draw. Materials no longer affect draw state; they are read through the object buffer and the bindless texture array. The CPU reference path still issues one draw per surface. Transparent surfaces use the same run merging; draws inside one multi-draw execute in order, so back-to-front order is preserved.
+- [x] Replace per-draw push constants with an object-data lookup: `GPUObjectData` (world matrix, normal matrix, vertex buffer address, material address; 144 bytes) in a per-frame-slot storage buffer at binding 2 of `globalDescriptor`. The mesh pipeline layout has no push constants. Both the CPU and GPU paths use it.
+- [x] Object-ID strategy: `firstInstance` carries the surface's draw-order slot. The vertex shader reads `objects[SV_StartInstanceLocation]`, reads the material once per vertex, and forwards its texture IDs to the fragment shader as flat varyings. The same slot indexes `cullBoundsBuffer`, the indirect records and `objectBuffer`.
 - [x] Device features: `drawIndirectFirstInstance`, `multiDrawIndirect` and `drawIndirectCount` are required at device selection (no fallback path).
 - [ ] Measure fixed-slot multi-draw before adding compaction. Debug run on Sponza (user-reported, 2026-11-29): rendering unchanged, and with GPU culling **draw API calls went from one per surface to 1**, because every Sponza surface shares one pipeline and one index buffer (the loader uploads one shared buffer per model). Timings are not recorded: RelWithDebInfo CPU record and GPU Geometry times for the three modes are still pending.
-- [x] Compaction for opaque runs: per-run counters (`runCountBuffer`, host-zeroed each dispatch like the stats buffer) and per-run output ranges whose capacity equals the run length, so overflow cannot occur and no visible work can be dropped. `drawIndirectCount` is a required feature.
-- [x] Compute dependencies: the existing compute-write to draw-indirect-read barrier covers the compacted records, the count buffer and the in-place records. Counter zeroing is a host write made visible by submit.
+- [x] Compaction for opaque runs: per-run counters (`runCountBuffer`, device-local, cleared with `vkCmdFillBuffer` each dispatch like the stats buffer) and per-run output ranges whose capacity equals the run length, so overflow cannot occur and no visible work can be dropped. `drawIndirectCount` is a required feature.
+- [x] Compute dependencies: clear → compute for the counters; compute write → draw-indirect read covers the compacted records, the count buffer and the in-place records; compute write → copy and copy → host cover the stats readback.
 - [x] Transparent ordering: transparent surfaces are **not** compacted. They keep fixed slots and `instanceCount` 0/1 so back-to-front order survives; atomic compaction would scramble it. Opaque order inside a run changes between frames, which is safe because the depth test decides opaque visibility.
+- [x] Shared layouts: `GPUCullObject`, `GPUCullPushConstants` and `GPU_CULL_IN_PLACE` are defined once in `shaders/gpu_shared.h`, included by C++ and Slang. `GPUObjectData` still mirrors `ObjectData` by hand because it holds device pointers.
 
 ### Acceptance
 

@@ -349,12 +349,17 @@ void Editor::handleUi(VulkanEngine* engine, Camera& camera)
             ImGui::Separator();
             ImGui::MenuItem("Grid", nullptr, &engine->editorGuides.showGrid);
             ImGui::MenuItem("Axes", nullptr, &engine->editorGuides.showAxes);
-            ImGui::MenuItem("Frustum culling", nullptr, &engine->frustumCullingEnabled);
+            ImGui::SeparatorText("Culling");
+            if (ImGui::MenuItem("None", nullptr, engine->cullMode == CullMode::None)) engine->cullMode = CullMode::None;
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Disable to compare rendering and draw counts without frustum culling.");
-            ImGui::MenuItem("GPU culling", nullptr, &engine->useGpuCulling);
+                ImGui::SetTooltip("Draw every candidate surface, for comparing rendering and draw counts without culling.");
+            if (ImGui::MenuItem("CPU frustum", nullptr, engine->cullMode == CullMode::Cpu)) engine->cullMode = CullMode::Cpu;
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("A compute shader decides visibility. Every candidate is submitted with instanceCount 0 or 1.\nStats show the shader's counts of visible draws and triangles, read back two frames late.\nIgnores the CPU Frustum culling toggle.");
+                ImGui::SetTooltip("The CPU tests each surface's world bounds and draws visible surfaces one call each.");
+            if (ImGui::MenuItem("GPU frustum", nullptr, engine->cullMode == CullMode::Gpu)) engine->cullMode = CullMode::Gpu;
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("A compute shader decides visibility; opaque surfaces are compacted and drawn with indirect count.\nStats show the shader's counts of visible draws and triangles, read back two frames late.");
+            ImGui::Separator();
             if (ImGui::MenuItem("Reset Layout")) state.resetLayout = true;
             ImGui::EndMenu();
         }

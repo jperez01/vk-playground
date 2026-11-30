@@ -30,6 +30,13 @@ struct ComputePushConstants {
 	glm::vec4 data4;
 };
 
+// View > Culling. Gpu replaces the CPU visibility/sort path with prepareGpuCulling + drawGeometryGpuCulled.
+enum class CullMode : uint8_t {
+    None, // every candidate surface is drawn (unculled reference)
+    Cpu,  // CPU frustum test per surface, one direct draw per visible surface
+    Gpu,  // compute shader decides visibility; indirect (count) draws
+};
+
 struct ComputeEffect {
 	const char* name;
 
@@ -63,15 +70,17 @@ struct FrameData {
     AllocatedBuffer indirectBuffer;
     // Compacted visible records of opaque runs (GPU-written, drawn with indirect count); same capacity as indirectBuffer.
     AllocatedBuffer compactedBuffer;
-    // One uint per compacted run: visible records the shader wrote. Host-zeroed before every dispatch.
+    // One uint per compacted run: visible records the shader wrote. GPU-only; cleared with vkCmdFillBuffer before every dispatch.
     AllocatedBuffer runCountBuffer;
     // GPUObjectData per drawn surface (storage buffer, binding 2 of globalDescriptor), indexed by draw-order slot.
     // Safe to rewrite after beginFrame waits on frameTimelineValue; rebound on growth.
     AllocatedBuffer objectBuffer;
     uint32_t objectCapacity { 0 };
     uint32_t indirectCapacity { 0 };
-    // GPUCullStats written by the culling shader; host-readable, zeroed before every dispatch.
+    // GPUCullStats written by the culling shader. GPU-only; cleared with vkCmdFillBuffer before every dispatch.
     AllocatedBuffer cullStatsBuffer;
+    // Host-readable copy of cullStatsBuffer, written by vkCmdCopyBuffer after the dispatch.
+    AllocatedBuffer cullStatsReadback;
     // Candidate count of the dispatch whose counters cullStatsBuffer holds; 0 when nothing is pending readback.
     uint32_t cullStatsCandidates { 0 };
     VkDescriptorSet globalDescriptor;
@@ -88,20 +97,19 @@ constexpr uint32_t MAX_GLOBAL_TEXTURES = 1000;
 struct RollingStat {
     static constexpr size_t windowSize = 256;
 
-    void reset() { count = 0; next = 0; }
+    void reset() { count = 0; next = 0; sum = 0.0; }
     void push(float value)
     {
+        if (count == windowSize) sum -= samples[next];
         samples[next] = value;
+        sum += value;
         next = (next + 1) % windowSize;
         if (count < windowSize) count++;
     }
     uint32_t sampleCount() const { return static_cast<uint32_t>(count); }
     float mean() const
     {
-        if (count == 0) return 0.f;
-        float sum = 0.f;
-        for (size_t i = 0; i < count; i++) sum += samples[i];
-        return sum / static_cast<float>(count);
+        return count == 0 ? 0.f : static_cast<float>(sum / count);
     }
     float max() const
     {
@@ -114,6 +122,7 @@ private:
     std::array<float, windowSize> samples {};
     size_t count { 0 };
     size_t next { 0 };
+    double sum { 0.0 };
 };
 
 struct EngineStats {
@@ -201,14 +210,11 @@ public:
 
     MeshPipelines meshPipelines;
     EditorGuides editorGuides;
-    bool frustumCullingEnabled { true };
-    // GPU frustum culling (View > GPU culling): replaces the CPU visibility/sort path with drawGeometryGpuCulled.
-    // A compute pass writes instanceCount (0/1) for every candidate; frustumCullingEnabled is ignored.
-    bool useGpuCulling { false };
+    CullMode cullMode { CullMode::Gpu };
     // Rolling window of total CPU geometry recording time (visibility work + draws) for the active culling mode.
     // Cleared when the mode changes so a window never mixes modes.
     RollingStat geometryRecordWindow;
-    int geometryRecordMode { -1 };
+    CullMode geometryRecordMode { CullMode::Gpu };
 
     // draw resources
     AllocatedImage drawImage;
@@ -284,6 +290,7 @@ private:
     std::vector<GpuDrawRun> gpuDrawRuns;
     uint32_t gpuCompactedRunCount { 0 };
     uint32_t prepareGpuCulling();
+    void sortOpaqueDrawIndices();
     void recordGpuCullDispatch(VkCommandBuffer cmd, uint32_t slotCount);
     void writeSceneData();
     void drawGeometryGpuCulled(VkCommandBuffer cmd);
