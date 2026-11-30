@@ -14,7 +14,10 @@
 #include "fmt/std.h"
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <filesystem>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -48,6 +51,15 @@ struct FileEntry {
     std::unordered_map<const Node*, std::string> nodeNames;
 };
 
+struct StatsSnapshot {
+    EngineStats counters;
+    std::array<float, static_cast<size_t>(GpuPass::Count)> gpuPassMs{};
+    float gpuTotalMs = 0.f;
+    std::optional<float> cullDispatchMs;
+    CullMode mode;
+    std::chrono::steady_clock::time_point nextRefresh;
+};
+
 struct EditorState {
     bool sceneOpen = true;
     bool filesOpen = true;
@@ -59,6 +71,7 @@ struct EditorState {
     std::string selectedFile;
     std::weak_ptr<Node> selectedNode;
     Editor::TransformGizmo transformGizmo;
+    std::optional<StatsSnapshot> statsSnapshot;
 };
 
 EditorState state;
@@ -267,32 +280,67 @@ void drawFiles()
     ImGui::End();
 }
 
+const StatsSnapshot* refreshStats(const VulkanEngine& engine, std::chrono::steady_clock::time_point now)
+{
+    // The UI runs before geometry recording. Wait for the selected mode's first result;
+    // GPU visibility counters are collected when the first submitted slot is reused.
+    const auto mode = engine.cullMode;
+    const auto samples = engine.stats.geometryRecordSamples;
+    if (mode != engine.geometryRecordMode || samples == 0 ||
+        (mode == CullMode::Gpu && samples <= FRAME_OVERLAP)) {
+        state.statsSnapshot.reset();
+        return nullptr;
+    }
+    if (state.statsSnapshot && state.statsSnapshot->mode == mode && now < state.statsSnapshot->nextRefresh)
+        return &*state.statsSnapshot;
+
+    auto& snapshot = state.statsSnapshot.emplace();
+    snapshot.mode = mode;
+    snapshot.nextRefresh = now + std::chrono::milliseconds(250);
+    snapshot.counters = engine.stats;
+    if (engine.gpuProfiler.supported()) {
+        snapshot.gpuTotalMs = engine.gpuProfiler.totalMs();
+        for (size_t i = 0; i < static_cast<size_t>(GpuPass::CullDispatch); ++i)
+            snapshot.gpuPassMs[i] = engine.gpuProfiler.passMs(static_cast<GpuPass>(i));
+        if (mode == CullMode::Gpu)
+            snapshot.cullDispatchMs = engine.gpuProfiler.cullDispatchMs();
+    }
+    return &snapshot;
+}
+
+void drawStatsTimings(const StatsSnapshot& snapshot, bool gpuTimestampsSupported)
+{
+    const auto& counters = snapshot.counters;
+    ImGui::Text("frametime %.1f ms", counters.frametime);
+    ImGui::Text("geometry record (CPU) %.3f ms (avg %.3f, max %.3f over %u frames)",
+        counters.geometryRecordTime, counters.geometryRecordTimeAvg,
+        counters.geometryRecordTimeMax, counters.geometryRecordSamples);
+    if (!gpuTimestampsSupported) {
+        ImGui::Text("GPU timestamps not supported");
+        return;
+    }
+    ImGui::SeparatorText("GPU (ms)");
+    ImGui::Text("total %.2f", snapshot.gpuTotalMs);
+    for (size_t i = 0; i < static_cast<size_t>(GpuPass::CullDispatch); ++i) {
+        const auto pass = static_cast<GpuPass>(i);
+        ImGui::Text("%s %.3f", GpuProfiler::passName(pass), snapshot.gpuPassMs[i]);
+        if (pass == GpuPass::Geometry && snapshot.cullDispatchMs) {
+            ImGui::Indent();
+            ImGui::Text("Cull dispatch %.3f", *snapshot.cullDispatchMs);
+            ImGui::Unindent();
+        }
+    }
+}
+
 void drawStats(VulkanEngine& engine)
 {
     if (!state.statsOpen) return;
     if (ImGui::Begin("Stats", &state.statsOpen, ImGuiWindowFlags_NoFocusOnAppearing)) {
-        ImGui::Text("frametime %f ms", engine.stats.frametime);
-        ImGui::Text("geometry record (CPU) %.3f ms (avg %.3f, max %.3f over %u frames)",
-            engine.stats.geometryRecordTime, engine.stats.geometryRecordTimeAvg,
-            engine.stats.geometryRecordTimeMax, engine.stats.geometryRecordSamples);
-        if (engine.gpuProfiler.supported()) {
-            ImGui::SeparatorText("GPU (ms)");
-            ImGui::Text("total %.3f", engine.gpuProfiler.totalMs());
-            for (uint32_t i = 0; i < static_cast<uint32_t>(GpuPass::Count); ++i) {
-                const auto pass = static_cast<GpuPass>(i);
-                if (pass == GpuPass::CullDispatch) continue;
-                ImGui::Text("%s %.3f", GpuProfiler::passName(pass), engine.gpuProfiler.passMs(pass));
-                if (pass == GpuPass::Geometry && engine.cullMode == CullMode::Gpu) {
-                    if (const auto cullMs = engine.gpuProfiler.cullDispatchMs()) {
-                        ImGui::Indent();
-                        ImGui::Text("Cull dispatch %.3f", *cullMs);
-                        ImGui::Unindent();
-                    }
-                }
-            }
-        } else {
-            ImGui::Text("GPU timestamps not supported");
-        }
+        const auto* snapshot = refreshStats(engine, std::chrono::steady_clock::now());
+        if (snapshot)
+            drawStatsTimings(*snapshot, engine.gpuProfiler.supported());
+        else
+            ImGui::TextDisabled("Waiting for frame stats...");
         const char* names[] = {"FIFO (vsync)", "MAILBOX", "IMMEDIATE"};
         const VkPresentModeKHR modes[] = {VK_PRESENT_MODE_FIFO_KHR, VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR};
         int current = 0;
@@ -301,11 +349,13 @@ void drawStats(VulkanEngine& engine)
             engine.presentMode = modes[current];
             engine.resizeRequested = true;
         }
-        ImGui::Text("triangles %i", engine.stats.triangleCount);
-        ImGui::Text("draws %i", engine.stats.drawcallCount);
-        ImGui::Text("draw API calls %u", engine.stats.apiDrawCalls);
-        ImGui::Text("culled surfaces %u / %u", engine.stats.culledSurfaces,
-            engine.stats.candidateSurfaces);
+        if (snapshot) {
+            const auto& counters = snapshot->counters;
+            ImGui::Text("triangles %i", counters.triangleCount);
+            ImGui::Text("draws %i", counters.drawcallCount);
+            ImGui::Text("draw API calls %u", counters.apiDrawCalls);
+            ImGui::Text("culled surfaces %u / %u", counters.culledSurfaces, counters.candidateSurfaces);
+        }
     }
     ImGui::End();
 }

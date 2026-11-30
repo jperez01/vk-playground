@@ -162,7 +162,7 @@ Swapchain recreation defers while minimized or when the drawable/surface extent 
 | **Gizmo** menu | Choose Translate, Rotate, or Scale; toggle local/world axes (scaling always uses local axes) |
 | Object gizmo handles | Left-drag the selected node's arrows, planes, rings, or scale handles |
 | Top-right axis navigator | Click a signed axis to align the view; hold and drag any axis dot or the gray sphere to orbit |
-| **Stats** window | CPU/GPU timings, triangle and draw counts, culled/candidate surface counts, and present mode |
+| **Stats** window | CPU/GPU timings and exact draw, triangle, and visibility counts refreshed every 250 ms; present mode stays interactive |
 | **background** window | Switch the background effect and edit its parameters, the sun color and the sun direction |
 
 The editor uses Dear ImGui docking: **Scene** starts on the left, **Files / Inspector** on the right, with a transparent central area over the existing renderer. Drag dividers to resize panes or drag tabs to rearrange them. **Stats** shares the left dock; **background** shares the right. ImGui saves docking arrangements in `imgui.ini` in the launch working directory; model selections and the set of imported files are not persisted.
