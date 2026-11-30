@@ -825,10 +825,6 @@ void VulkanEngine::recordGpuCullDispatch(VkCommandBuffer cmd, uint32_t slotCount
         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
 
     GPUCullPushConstants push{};
-    const auto planes = learning::extractFrustumPlanes(sceneData.viewproj);
-    for (size_t i = 0; i < planes.size(); i++) {
-        push.planes[i] = glm::vec4(planes[i].inwardNormal, planes[i].offset);
-    }
     push.objectCount = slotCount;
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, cullPipeline);
@@ -1096,6 +1092,10 @@ void VulkanEngine::updateScene(const glm::mat4& viewMatrix)
 {
 	sceneData.view = viewMatrix;
 	sceneData.viewproj = sceneData.proj * viewMatrix;
+	const auto frustumPlanes = learning::extractFrustumPlanes(sceneData.viewproj);
+	for (size_t i = 0; i < frustumPlanes.size(); i++) {
+		sceneData.frustumPlanes[i] = glm::vec4(frustumPlanes[i].inwardNormal, frustumPlanes[i].offset);
+	}
 
     drawCommands.OpaqueSurfaces.clear();
     drawCommands.TransparentSurfaces.clear();
@@ -1568,6 +1568,7 @@ void VulkanEngine::initDescriptors()
         builder.addBinding(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
         builder.addBinding(3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
         builder.addBinding(4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+        builder.addBinding(5, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
         cullDescriptorLayout = builder.build(device, VK_SHADER_STAGE_COMPUTE_BIT);
     }
     {
@@ -1598,6 +1599,20 @@ void VulkanEngine::initDescriptors()
         frames[i].cullStatsReadback = vkutil::createBuffer(allocator, sizeof(GPUCullStats), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT);
         writeStorageBuffer(device, frames[i].cullDescriptor, 2, frames[i].cullStatsBuffer.buffer);
+        // The cull shader reads the frustum planes from the scene uniform buffer.
+        VkDescriptorBufferInfo cullSceneInfo{};
+        cullSceneInfo.buffer = frames[i].sceneDataBuffer.buffer;
+        cullSceneInfo.offset = 0;
+        cullSceneInfo.range = sizeof(GPUSceneData);
+
+        VkWriteDescriptorSet cullSceneWrite{};
+        cullSceneWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        cullSceneWrite.dstSet = frames[i].cullDescriptor;
+        cullSceneWrite.dstBinding = 5;
+        cullSceneWrite.descriptorCount = 1;
+        cullSceneWrite.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        cullSceneWrite.pBufferInfo = &cullSceneInfo;
+        vkUpdateDescriptorSets(device, 1, &cullSceneWrite, 0, nullptr);
 
         VkDescriptorBufferInfo bufInfo{};
         bufInfo.buffer = frames[i].sceneDataBuffer.buffer;

@@ -33,6 +33,10 @@ file(GLOB_RECURSE SLANG_SOURCE_FILES
     "${PROJECT_SOURCE_DIR}/shaders/*.slang"
     )
 
+# Shader-side includes. slangc's #include graph is not tracked, so every shader depends on every shader source
+# and shared header; a change to any of them rebuilds all shaders (there are only a few).
+file(GLOB SHADER_INCLUDE_FILES "${PROJECT_SOURCE_DIR}/shaders/*.h")
+
 foreach(SLANG ${SLANG_SOURCE_FILES})
   message(STATUS "BUILDING SHADER")
   get_filename_component(FILE_NAME ${SLANG} NAME)
@@ -45,7 +49,7 @@ foreach(SLANG ${SLANG_SOURCE_FILES})
       add_custom_command(
         OUTPUT ${SPIRV}
         COMMAND ${SLANGC} ${SLANG} -target spirv -matrix-layout-column-major -stage ${STAGE} -entry main -o ${SPIRV}
-        DEPENDS ${SLANG}
+        DEPENDS ${SLANG_SOURCE_FILES} ${SHADER_INCLUDE_FILES}
         VERBATIM
       )
       list(APPEND SPIRV_BINARY_FILES ${SPIRV})
@@ -69,7 +73,7 @@ foreach(SLANG ${SLANG_SOURCE_FILES})
           add_custom_command(
             OUTPUT ${SPIRV}
             COMMAND ${SLANGC} ${SLANG} -target spirv -matrix-layout-column-major -stage vertex -entry vertexMain -o ${SPIRV}
-            DEPENDS ${SLANG}
+            DEPENDS ${SLANG_SOURCE_FILES} ${SHADER_INCLUDE_FILES}
             VERBATIM
           )
           list(APPEND SPIRV_BINARY_FILES ${SPIRV})
@@ -82,7 +86,7 @@ foreach(SLANG ${SLANG_SOURCE_FILES})
           add_custom_command(
             OUTPUT ${SPIRV}
             COMMAND ${SLANGC} ${SLANG} -target spirv -matrix-layout-column-major -stage fragment -entry fragmentMain -o ${SPIRV}
-            DEPENDS ${SLANG}
+            DEPENDS ${SLANG_SOURCE_FILES} ${SHADER_INCLUDE_FILES}
             VERBATIM
           )
           list(APPEND SPIRV_BINARY_FILES ${SPIRV})

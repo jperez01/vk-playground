@@ -1,11 +1,4 @@
-struct SceneData {
-    float4x4 view;
-    float4x4 proj;
-    float4x4 viewproj;
-    float4 ambientColor;
-    float4 sunlightDirection;
-    float4 sunlightColor;
-};
+#include "scene_data.slang"
 
 [[vk::binding(0, 0)]] ConstantBuffer<SceneData> sceneData;
 
