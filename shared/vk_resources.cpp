@@ -17,6 +17,8 @@ AllocatedBuffer vkutil::createBuffer(VmaAllocator allocator, size_t allocSize, V
 
     AllocatedBuffer newBuffer = {};
 
+    newBuffer.size = allocSize;
+
     VK_CHECK(
         vmaCreateBuffer(allocator, &bufferInfo, &createInfo, &newBuffer.buffer, &newBuffer.allocation, &newBuffer.info)
         );

@@ -19,24 +19,16 @@ struct DrawIndexedIndirectCommand {
     uint firstInstance;
 };
 
-// Exact 144-byte layout of GPUObjectData (the persistent object buffer); only the matrices are read here.
-struct ObjectData {
-    float4x4 modelMatrix;
-    float4x4 normalMatrix;
-    uint64_t vertexBuffer;
-    uint64_t material;
-};
-
-// Cull descriptor set; keep in sync with initDescriptors / rebuildGpuScene in vk_engine.cpp.
-[[vk::binding(0, 0)]] StructuredBuffer<GPUCullData> cullData;                     // per object id
-[[vk::binding(1, 0)]] StructuredBuffer<ObjectData> objects;                       // persistent object buffer, per object id
-[[vk::binding(2, 0)]] RWStructuredBuffer<uint> cullStats;                         // [0] visible surfaces, [1] visible triangles
-[[vk::binding(3, 0)]] RWStructuredBuffer<DrawIndexedIndirectCommand> compactedCommands;
-[[vk::binding(4, 0)]] RWStructuredBuffer<uint> runCounts;                         // visible records written per opaque run
-[[vk::binding(5, 0)]] ConstantBuffer<SceneData> sceneData;
-[[vk::binding(6, 0)]] StructuredBuffer<GPUCullWorkItem> opaqueWork;
-[[vk::binding(7, 0)]] StructuredBuffer<uint> transparentWork;                     // object ids, far to near
-[[vk::binding(8, 0)]] RWStructuredBuffer<DrawIndexedIndirectCommand> transparentCommands;
+// Cull descriptor set; binding numbers are CULL_BINDING_* in gpu_shared.h, written by writeCullDescriptor in vk_engine.cpp.
+[[vk::binding(CULL_BINDING_CULL_DATA, 0)]] StructuredBuffer<GPUCullData> cullData;                       // per object id
+[[vk::binding(CULL_BINDING_OBJECTS, 0)]] StructuredBuffer<GPUObjectData> objects;                        // persistent object buffer, per object id
+[[vk::binding(CULL_BINDING_STATS, 0)]] RWStructuredBuffer<uint> cullStats;                              // [0] visible surfaces, [1] visible triangles
+[[vk::binding(CULL_BINDING_COMPACTED, 0)]] RWStructuredBuffer<DrawIndexedIndirectCommand> compactedCommands;
+[[vk::binding(CULL_BINDING_RUN_COUNTS, 0)]] RWStructuredBuffer<uint> runCounts;                         // visible records written per opaque run
+[[vk::binding(CULL_BINDING_SCENE, 0)]] ConstantBuffer<SceneData> sceneData;
+[[vk::binding(CULL_BINDING_OPAQUE_WORK, 0)]] StructuredBuffer<GPUCullWorkItem> opaqueWork;
+[[vk::binding(CULL_BINDING_TRANSPARENT_WORK, 0)]] StructuredBuffer<uint> transparentWork;               // object ids, far to near
+[[vk::binding(CULL_BINDING_TRANSPARENT_CMDS, 0)]] RWStructuredBuffer<DrawIndexedIndirectCommand> transparentCommands;
 [[vk::push_constant]] ConstantBuffer<GPUCullPushConstants> params;
 
 // Mirrors learning::isBoxPotentiallyVisible: reject only when one plane excludes the whole box.
@@ -81,9 +73,9 @@ void computeWorldBounds(float3 localCenter, float3 localHalfExtents, float4x4 wo
     worldHalfExtents = ((largestCoords - smallestCoords) / 2.0f).xyz;
 }
 
-// Workgroup size 64: dispatch ceil((opaqueCount + transparentCount) / 64) groups.
+// Workgroup size CULL_WORKGROUP_SIZE (gpu_shared.h): dispatch ceil((opaqueCount + transparentCount) / CULL_WORKGROUP_SIZE) groups.
 [shader("compute")]
-[numthreads(64, 1, 1)]
+[numthreads(CULL_WORKGROUP_SIZE, 1, 1)]
 void main(uint3 threadId : SV_DispatchThreadID)
 {
     uint t = threadId.x;
@@ -91,21 +83,17 @@ void main(uint3 threadId : SV_DispatchThreadID)
     if (t >= params.opaqueCount + params.transparentCount) { return; }
 
     bool opaque = t < params.opaqueCount;
-    GPUCullWorkItem item = { 0u, 0u, 0u, 0u };
-    uint transparentSlot = 0u;
     uint id;
     if (opaque) {
-        item = opaqueWork[t];
-        id = item.objectId;
+        id = opaqueWork[t].objectId;
     } else {
-        transparentSlot = t - params.opaqueCount;
-        id = transparentWork[transparentSlot];
+        id = transparentWork[t - params.opaqueCount];
     }
 
     GPUCullData data = cullData[id];
     float3 worldCenter;
     float3 worldHalfExtents;
-    computeWorldBounds(data.localCenter, data.localExtents, objects[id].modelMatrix, worldCenter, worldHalfExtents);
+    computeWorldBounds(data.localCenter, data.localExtents, objects[id].worldMatrix, worldCenter, worldHalfExtents);
     bool visible = isBoxPotentiallyVisible(worldCenter, worldHalfExtents);
 
     DrawIndexedIndirectCommand command;
@@ -115,17 +103,21 @@ void main(uint3 threadId : SV_DispatchThreadID)
     command.vertexOffset = 0;
     command.firstInstance = id;
 
-    if (!opaque) {
-        // Every transparent slot is written every dispatch, so a hidden surface never keeps a stale instanceCount = 1.
-        transparentCommands[transparentSlot] = command;
-    } else if (visible) {
+    if (opaque) {
         // Run capacity equals run length, so the output index never leaves the run's range.
-        uint outputIndex;
-        InterlockedAdd(runCounts[item.runIndex], 1u, outputIndex);
-        compactedCommands[item.runStart + outputIndex] = command;
+        if (visible) {
+            GPUCullWorkItem item = opaqueWork[t];
+            uint outputIndex;
+            InterlockedAdd(runCounts[item.runIndex], 1u, outputIndex);
+            compactedCommands[item.runStart + outputIndex] = command;
+        }
+    } else {
+        // Every transparent slot is written every dispatch, so a hidden surface never keeps a stale instanceCount = 1.
+        transparentCommands[t - params.opaqueCount] = command;
     }
-    if (!visible) { return; }
-    uint previous;
-    InterlockedAdd(cullStats[0], 1u, previous);
-    InterlockedAdd(cullStats[1], data.indexCount / 3u, previous);
+    if (visible) {
+        uint previous;
+        InterlockedAdd(cullStats[0], 1u, previous);
+        InterlockedAdd(cullStats[1], data.indexCount / 3u, previous);
+    }
 }

@@ -76,3 +76,16 @@ VkDescriptorSet DescriptorAllocator::allocate(VkDevice device, VkDescriptorSetLa
 
     return ds;
 }
+
+void vkutil::writeBuffer(VkDevice device, VkDescriptorSet set, uint32_t binding, VkDescriptorType type,
+    VkBuffer buffer, VkDeviceSize range)
+{
+    VkDescriptorBufferInfo info{ buffer, 0, range };
+    VkWriteDescriptorSet write{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+    write.dstSet = set;
+    write.dstBinding = binding;
+    write.descriptorCount = 1;
+    write.descriptorType = type;
+    write.pBufferInfo = &info;
+    vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+}

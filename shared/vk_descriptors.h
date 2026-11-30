@@ -28,3 +28,9 @@ struct DescriptorAllocator {
 
     VkDescriptorSet allocate(VkDevice device, VkDescriptorSetLayout layout);
 };
+
+namespace vkutil {
+// Points `binding` of `set` at the first `range` bytes of `buffer` with the given descriptor type.
+void writeBuffer(VkDevice device, VkDescriptorSet set, uint32_t binding, VkDescriptorType type,
+    VkBuffer buffer, VkDeviceSize range = VK_WHOLE_SIZE);
+}

@@ -1,3 +1,4 @@
+#include "gpu_shared.h"
 #include "input_structures.slang"
 struct Vertex {
     float3 position;
@@ -7,14 +8,8 @@ struct Vertex {
     float4 color;
 };
 
-struct ObjectData {
-    float4x4 modelMatrix;
-    float4x4 normalMatrix;
-    Vertex* vertexBuffer;
-    GLTFMaterialData* material;
-};
-// One entry per drawn surface, indexed by the draw's firstInstance (the surface's slot in draw order).
-[[vk::binding(2, 0)]] StructuredBuffer<ObjectData> objects;
+// One entry per object, indexed by the draw's firstInstance (the object id).
+[[vk::binding(GLOBAL_BINDING_OBJECTS, 0)]] StructuredBuffer<GPUObjectData> objects;
 
 
 struct VertexOutput {
@@ -27,17 +22,19 @@ struct VertexOutput {
 [shader("vertex")]
 VertexOutput vertexMain(uint gl_VertexIndex : SV_VertexID, uint objectIndex : SV_StartInstanceLocation) {
     VertexOutput output;
-    ObjectData object = objects[objectIndex];
-    Vertex currentVertex = object.vertexBuffer[gl_VertexIndex];
+    GPUObjectData object = objects[objectIndex];
+    Vertex* vertices = (Vertex*)object.vertexBuffer;
+    Vertex currentVertex = vertices[gl_VertexIndex];
 
     float4 initialPos = float4(currentVertex.position, 1.0f);
 
-    output.gl_Position = mul(mul(sceneData.viewproj, object.modelMatrix), initialPos);
+    output.gl_Position = mul(mul(sceneData.viewproj, object.worldMatrix), initialPos);
     output.outNormal = mul(object.normalMatrix, float4(currentVertex.normal, 0.0f)).xyz;
     output.outTexCoords = float2(currentVertex.uv_x, currentVertex.uv_y);
     // Read the material once per vertex; the fragment shader gets the texture IDs as flat varyings.
-    GLTFMaterialData material = object.material[0];
-    output.outTextureIDs = int2(material.colorTexID, material.metalRoughTexID);
+    GLTFMaterialData* material = (GLTFMaterialData*)object.materialBuffer;
+    GLTFMaterialData materialData = material[0];
+    output.outTextureIDs = int2(materialData.colorTexID, materialData.metalRoughTexID);
 
     return output;
 }
