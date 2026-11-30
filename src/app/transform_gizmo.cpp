@@ -1,7 +1,6 @@
 #include "transform_gizmo.h"
 
 #include "scene.h"
-#include "vk_engine.h"
 
 #include <ImGuizmo.h>
 #include <glm/gtc/type_ptr.hpp>
@@ -39,8 +38,8 @@ bool isFinite(const glm::mat4& matrix)
 
 }
 
-bool TransformGizmo::draw(VulkanEngine& engine, Node* node, const glm::mat4& view,
-    const glm::mat4& projection, ImVec2 renderPosition, ImVec2 renderSize,
+bool TransformGizmo::draw(Node* node, const glm::mat4& view, const glm::mat4& projection,
+    ImVec2 renderPosition, ImVec2 renderSize,
     ImVec2 clipPosition, ImVec2 clipSize, bool pointerAvailable)
 {
     ImGuizmo::BeginFrame();
@@ -135,7 +134,7 @@ bool TransformGizmo::draw(VulkanEngine& engine, Node* node, const glm::mat4& vie
     }
     node->localTransform = localTransform;
     node->refreshTransform(parentWorld);
-    engine.markTransformsDirty(*node);
+
     return true;
 }
 

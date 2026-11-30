@@ -10,6 +10,12 @@ add_executable (demo
   editor_guides.h
   editor_guides.cpp
   upload_batch.cpp
+  frame_overlap.h
+  surface_binder.h
+  gpu_scene.h
+  gpu_scene.cpp
+  gpu_culler.h
+  gpu_culler.cpp
 
   vk_loader.h
   vk_loader.cpp

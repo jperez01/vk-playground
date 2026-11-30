@@ -5,7 +5,7 @@ class Camera {
 public:
     glm::vec3 velocity;
     glm::vec3 position;
-    float movementSpeed { 2.f }; // World units per second; adjusted in the Camera menu.
+    float movementSpeed { 40.f }; // World units per second; adjusted in the Camera menu.
     // vertical rotation
     float pitch { 0.f };
     // horizontal rotation

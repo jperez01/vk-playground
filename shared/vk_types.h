@@ -68,7 +68,8 @@ struct AllocatedImage {
 struct AllocatedBuffer {
     VkBuffer buffer { VK_NULL_HANDLE };
     VmaAllocation allocation { VK_NULL_HANDLE };
-    VmaAllocationInfo info {};
+    VkDeviceSize size {0}; // Requested size; info.size may be larger (VMA padding).
+	VmaAllocationInfo info {};
 
     AllocatedBuffer() = default;
     ~AllocatedBuffer() {
@@ -80,7 +81,7 @@ struct AllocatedBuffer {
     AllocatedBuffer(const AllocatedBuffer&) = delete;
     AllocatedBuffer& operator=(const AllocatedBuffer&) = delete;
 
-    AllocatedBuffer(AllocatedBuffer&& other) noexcept : buffer(other.buffer), allocation(other.allocation), info(other.info) {
+    AllocatedBuffer(AllocatedBuffer&& other) noexcept : buffer(other.buffer), allocation(other.allocation), size(other.size), info(other.info) {
         other.buffer = VK_NULL_HANDLE;
         other.allocation = VK_NULL_HANDLE;
     }
@@ -91,6 +92,7 @@ struct AllocatedBuffer {
             }
             buffer = other.buffer;
             allocation = other.allocation;
+            size = other.size;
             info = other.info;
             
             other.buffer = VK_NULL_HANDLE;
@@ -150,15 +152,8 @@ struct GPUMeshBuffers {
     VkDeviceAddress vertexBufferAddress;
 };
 
-// Per-surface data read by the mesh vertex/fragment shaders. Mirrors ObjectData in shaders/basic.slang.
-// Indexed by the draw's firstInstance, which is the surface's object id in the persistent object table.
-struct GPUObjectData {
-    glm::mat4 worldMatrix;
-    glm::mat4 normalMatrix; // transpose(inverse(worldMatrix))
-    VkDeviceAddress vertexBuffer;
-    VkDeviceAddress materialBuffer;
-};
-static_assert(sizeof(GPUObjectData) == 144, "must match the ObjectData stride in basic.slang");
+// GPUObjectData is defined in shaders/gpu_shared.h, shared with the mesh and cull shaders; its size is asserted here.
+static_assert(sizeof(GPUObjectData) == 144, "GPUObjectData must stay 144 bytes; see gpu_shared.h");
 
 // GPU frustum culling structs (GPUCullData, GPUCullWorkItem, GPUCullPushConstants) are defined once in
 // shaders/gpu_shared.h, which the Slang cull shader also includes. Their sizes are asserted here.

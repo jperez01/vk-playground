@@ -65,16 +65,10 @@ GPUMeshBuffers UploadBatch::uploadMesh(std::span<uint32_t> indices, std::span<Ve
 
     // The fence retires staging memory on the host; device consumers still need
     // transfer writes made visible to index fetch and vertex pulling.
-    VkMemoryBarrier2 meshBarrier{ .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2 };
-    meshBarrier.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-    meshBarrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-    meshBarrier.dstStageMask = VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT;
-    meshBarrier.dstAccessMask = VK_ACCESS_2_INDEX_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
-
-    VkDependencyInfo dependency{ .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
-    dependency.memoryBarrierCount = 1;
-    dependency.pMemoryBarriers = &meshBarrier;
-    vkCmdPipelineBarrier2(cmd, &dependency);
+    vkutil::memoryBarrier(cmd,
+        VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+        VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT,
+        VK_ACCESS_2_INDEX_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
 
     stagingBuffers.push_back(std::move(staging));
 
@@ -91,16 +85,10 @@ void UploadBatch::uploadBuffer(VkBuffer dst, const void* data, size_t size)
     vkCmdCopyBuffer(cmd, staging.buffer, dst, 1, &copy);
 
     // The fence retires staging memory; later submissions need the write visible to shader storage reads.
-    VkMemoryBarrier2 barrier{ .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2 };
-    barrier.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-    barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-    barrier.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT
-        | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-    barrier.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
-    VkDependencyInfo dependency{ .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
-    dependency.memoryBarrierCount = 1;
-    dependency.pMemoryBarriers = &barrier;
-    vkCmdPipelineBarrier2(cmd, &dependency);
+    vkutil::memoryBarrier(cmd,
+        VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+        VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+        VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
 
     stagingBuffers.push_back(std::move(staging));
 }
