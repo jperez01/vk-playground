@@ -1,7 +1,5 @@
 #include "rendering_math.h"
 
-#include <cstddef>
-
 namespace learning {
 
 // Box midpoint and nonnegative half-sizes are in world space.
@@ -56,40 +54,19 @@ FrustumPlanes extractFrustumPlanes(const glm::mat4& viewProjection)
     }};
 }
 
-// Transform local bounds by a finite affine local-to-world matrix.
-// The result encloses all eight transformed corners; half-extents stay nonnegative.
+// For an affine map A*x+t, each output axis reaches sum(abs(A_ij)*extent_j)
+// on either side of the transformed center.
 WorldBounds computeWorldBounds(
     const glm::vec3& localCenter,
     const glm::vec3& localHalfExtents,
     const glm::mat4& worldTransform)
 {
-    std::array<glm::vec3, 8> corners;
-    std::size_t cornerIndex = 0;
-    for (int i = -1; i <= 1; i += 2)
-    {
-        for (int j = -1; j <= 1; j += 2)
-        {
-            for (int k = -1; k <= 1; k += 2)
-            {
-                corners[cornerIndex++] = localCenter + glm::vec3(i, j, k) * localHalfExtents;
-            }
-        }
-    }
-
-    glm::vec4 smallestCoords = worldTransform * glm::vec4(corners[0], 1.0f);
-    glm::vec4 largestCoords = smallestCoords;
-
-    for (std::size_t index = 1; index < corners.size(); ++index)
-    {
-        auto transformedCorner = worldTransform * glm::vec4(corners[index], 1.0f);
-        largestCoords = glm::max(transformedCorner, largestCoords);
-        smallestCoords = glm::min(transformedCorner, smallestCoords);
-    }
-
-    auto worldCenter = (smallestCoords + largestCoords) / 2.0f;
-    auto worldHalfExtents = (largestCoords - smallestCoords) / 2.0f;
-
-    return WorldBounds(worldCenter, worldHalfExtents);
+    const glm::vec3 center(worldTransform * glm::vec4(localCenter, 1.f));
+    const glm::vec3 halfExtents =
+        glm::abs(glm::vec3(worldTransform[0])) * localHalfExtents.x +
+        glm::abs(glm::vec3(worldTransform[1])) * localHalfExtents.y +
+        glm::abs(glm::vec3(worldTransform[2])) * localHalfExtents.z;
+    return {center, halfExtents};
 }
 
 } // namespace learning
