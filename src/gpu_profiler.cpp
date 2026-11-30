@@ -24,7 +24,7 @@ void GpuProfiler::init(VkInstance instance, VkDevice device, VkPhysicalDevice gp
     info.queryCount = framesInFlight * 2 * PassCount;
     VK_CHECK(vkCreateQueryPool(device, &info, nullptr, &queryPool));
 
-    pendingResults.assign(framesInFlight, false);
+    pendingResults.resize(framesInFlight);
 }
 
 void GpuProfiler::destroy(VkDevice device)
@@ -42,26 +42,36 @@ uint32_t GpuProfiler::queryIndex(uint32_t frameSlot, GpuPass pass, bool isEnd) c
 
 void GpuProfiler::collect(VkDevice device, uint32_t frameSlot)
 {
-    if (!timestampsSupported || !pendingResults[frameSlot]) return;
-    pendingResults[frameSlot] = false;
+    if (!timestampsSupported) return;
+    auto& pending = pendingResults[frameSlot];
+    if (!pending.frame) return;
+    const bool hasCull = pending.cull;
+    pending = {};
 
+    // The optional cull pair is last, so unwritten queries never block frame results.
+    const uint32_t queryCount = 2 * (hasCull ? PassCount : FramePassCount);
     uint64_t data[2 * PassCount];
-    VkResult result = vkGetQueryPoolResults(device, queryPool, frameSlot * 2 * PassCount, 2 * PassCount,
-        sizeof(data), data, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT);
+    VkResult result = vkGetQueryPoolResults(device, queryPool, frameSlot * 2 * PassCount, queryCount,
+        queryCount * sizeof(uint64_t), data, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT);
     if (result != VK_SUCCESS) return;
 
-    if (validBits < 64) {
-        const uint64_t mask = (1ull << validBits) - 1;
-        for (uint64_t& v : data) v &= mask;
-    }
-
+    const uint64_t mask = validBits < 64 ? (1ull << validBits) - 1 : UINT64_MAX;
     const float toMs = timestampPeriod / 1e6f;
-    for (uint32_t i = 0; i < PassCount; i++) {
-        float sample = (float)(data[i * 2 + 1] - data[i * 2]) * toMs;
+    const auto elapsedMs = [&](uint64_t start, uint64_t end) {
+        return static_cast<float>((end - start) & mask) * toMs;
+    };
+    for (uint32_t i = 0; i < FramePassCount; i++) {
+        const float sample = elapsedMs(data[i * 2], data[i * 2 + 1]);
         smoothedMs[i] = hasSample ? smoothedMs[i] * 0.9f + sample * 0.1f : sample;
     }
-    float total = (float)(data[2 * PassCount - 1] - data[0]) * toMs;
+    const float total = elapsedMs(data[0], data[2 * FramePassCount - 1]);
     smoothedTotal = hasSample ? smoothedTotal * 0.9f + total * 0.1f : total;
+    if (hasCull) {
+        const float sample = elapsedMs(data[2 * FramePassCount], data[2 * FramePassCount + 1]);
+        cullMs = cullMs ? *cullMs * 0.9f + sample * 0.1f : sample;
+    } else {
+        cullMs.reset();
+    }
     hasSample = true;
 }
 
@@ -69,8 +79,24 @@ void GpuProfiler::reset(VkCommandBuffer cmd, uint32_t frameSlot)
 {
     if (!timestampsSupported) return;
     vkCmdResetQueryPool(cmd, queryPool, frameSlot * 2 * PassCount, 2 * PassCount);
-    pendingResults[frameSlot] = true;
+    pendingResults[frameSlot] = {.frame = true};
 }
+
+void GpuProfiler::discardCullSamples()
+{
+    for (auto& pending : pendingResults) pending.cull = false;
+    cullMs.reset();
+}
+
+namespace {
+
+VkPipelineStageFlags2 timestampStage(GpuPass pass)
+{
+    return pass == GpuPass::CullDispatch ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
+                                        : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+}
+
+} // namespace
 
 void GpuProfiler::begin(VkCommandBuffer cmd, uint32_t frameSlot, GpuPass pass)
 {
@@ -81,6 +107,7 @@ void GpuProfiler::begin(VkCommandBuffer cmd, uint32_t frameSlot, GpuPass pass)
             { 0.4f, 0.8f, 0.4f, 1.f },
             { 0.8f, 0.4f, 0.8f, 1.f },
             { 0.9f, 0.8f, 0.3f, 1.f },
+            { 0.2f, 0.8f, 0.8f, 1.f },
         };
         VkDebugUtilsLabelEXT label{};
         label.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT;
@@ -89,14 +116,15 @@ void GpuProfiler::begin(VkCommandBuffer cmd, uint32_t frameSlot, GpuPass pass)
         beginLabel(cmd, &label);
     }
     if (timestampsSupported) {
-        vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, queryPool, queryIndex(frameSlot, pass, false));
+        vkCmdWriteTimestamp2(cmd, timestampStage(pass), queryPool, queryIndex(frameSlot, pass, false));
     }
 }
 
 void GpuProfiler::end(VkCommandBuffer cmd, uint32_t frameSlot, GpuPass pass)
 {
     if (timestampsSupported) {
-        vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, queryPool, queryIndex(frameSlot, pass, true));
+        vkCmdWriteTimestamp2(cmd, timestampStage(pass), queryPool, queryIndex(frameSlot, pass, true));
+        if (pass == GpuPass::CullDispatch) pendingResults[frameSlot].cull = true;
     }
     if (endLabel) {
         endLabel(cmd);
@@ -105,6 +133,7 @@ void GpuProfiler::end(VkCommandBuffer cmd, uint32_t frameSlot, GpuPass pass)
 
 float GpuProfiler::passMs(GpuPass pass) const
 {
+    if (pass == GpuPass::CullDispatch) return cullMs.value_or(0.f);
     return smoothedMs[(uint32_t)pass];
 }
 
@@ -121,6 +150,7 @@ const char* GpuProfiler::passName(GpuPass pass)
     case GpuPass::Tonemap: return "Tonemap";
     case GpuPass::Blit: return "Blit to swapchain";
     case GpuPass::Ui: return "ImGui";
+    case GpuPass::CullDispatch: return "Cull dispatch";
     default: return "Unknown";
     }
 }

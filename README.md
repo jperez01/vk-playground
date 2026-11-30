@@ -27,7 +27,7 @@ flowchart LR
     E --> F[Present]
 ```
 
-Each stage writes a timestamp, and the **Stats** window shows its GPU time.
+The **Stats** window shows GPU time per stage. In **GPU frustum** mode, **Cull dispatch** appears under **Geometry** after a result is available; it is part of Geometry time, not additional time.
 
 ## Building
 

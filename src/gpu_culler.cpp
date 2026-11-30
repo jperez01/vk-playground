@@ -1,5 +1,6 @@
 #include "gpu_culler.h"
 
+#include "gpu_profiler.h"
 #include "vk_images.h"
 #include <vk_pipelines.h>
 #include <vk_resources.h>
@@ -108,7 +109,7 @@ void GpuCuller::prepare(uint32_t slot, const GpuScene& scene, glm::vec3 cameraPo
     }
 }
 
-void GpuCuller::record(VkCommandBuffer cmd, uint32_t slot, const GpuScene& scene)
+void GpuCuller::record(VkCommandBuffer cmd, uint32_t slot, const GpuScene& scene, GpuProfiler& profiler)
 {
     Frame& frame = frames_[slot];
     const uint32_t opaqueCount = scene.opaqueCount();
@@ -133,7 +134,9 @@ void GpuCuller::record(VkCommandBuffer cmd, uint32_t slot, const GpuScene& scene
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout_, 0, 1, &frame.set, 0, nullptr);
     vkCmdPushConstants(cmd, pipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
 
+    profiler.begin(cmd, slot, GpuPass::CullDispatch);
     vkCmdDispatch(cmd, (workItems + CULL_WORKGROUP_SIZE - 1) / CULL_WORKGROUP_SIZE, 1, 1);
+    profiler.end(cmd, slot, GpuPass::CullDispatch);
 
     // Shader writes -> indirect command and count reads by the draws recorded afterwards, and -> the stats copy.
     vkutil::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
