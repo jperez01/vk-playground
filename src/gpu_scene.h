@@ -56,9 +56,6 @@ using DistanceKeys = std::vector<std::pair<float, uint32_t>>;
 // Returns the index of the run that holds it.
 uint32_t appendToRun(std::vector<GpuDrawRun>& runs, const GpuSceneObject& o, uint32_t index);
 
-// Orders ids by draw state (pipeline, then index buffer) so equal states are adjacent.
-void sortByDrawState(std::span<uint32_t> ids, const std::vector<GpuSceneObject>& objects);
-
 // Far-to-near order by squared distance from the camera to each object's world-space origin.
 void sortFarToNear(std::span<const uint32_t> ids, const std::vector<GpuSceneObject>& objects,
     glm::vec3 cameraPos, DistanceKeys& keys);
@@ -88,7 +85,9 @@ public:
     const std::vector<GpuSceneObject>& objects() const { return objects_; }
     // Opaque runs over opaqueWorkBuffer order.
     const std::vector<GpuDrawRun>& opaqueRuns() const { return opaqueRuns_; }
-    uint32_t opaqueCount() const { return opaqueCount_; }
+    // Opaque IDs in pipeline/index-buffer order; rebuilt with the object table.
+    std::span<const uint32_t> opaqueIds() const { return opaqueIds_; }
+    uint32_t opaqueCount() const { return static_cast<uint32_t>(opaqueIds_.size()); }
     // Transparent object ids in table order, for per-frame sorting.
     const std::vector<uint32_t>& transparentIds() const { return transparentIds_; }
 
@@ -115,7 +114,7 @@ private:
     std::vector<VkBufferCopy> copyRegions_; // scratch for flushDirty, reused across frames
 
     std::vector<GpuDrawRun> opaqueRuns_;
-    uint32_t opaqueCount_ { 0 };
+    std::vector<uint32_t> opaqueIds_;
     std::vector<uint32_t> transparentIds_;
 
     AllocatedBuffer objectBuffer_;
