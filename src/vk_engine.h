@@ -60,7 +60,7 @@ struct FrameData {
     VkCommandBuffer mainCommandBuffer;
 };
 
-constexpr uint32_t MAX_GLOBAL_TEXTURES = 1000;
+constexpr uint32_t MAX_GLOBAL_TEXTURES = 4096;
 
 
 // Fixed-size window of the most recent samples; mean and max are over the stored samples only.

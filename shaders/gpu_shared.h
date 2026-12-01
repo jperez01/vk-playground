@@ -39,6 +39,11 @@
 #define GLOBAL_BINDING_OBJECTS        2
 #define CULL_WORKGROUP_SIZE           64
 
+// GPUGLTFMaterial::flags
+// Textured PBR: metalRoughTexID is an occlusion(R)/roughness(G)/metalness(B) map, normalTexID a two-channel (RG)
+// tangent-space map with +green pointing down the image (DirectX convention).
+#define MATERIAL_FLAG_PBR_TEXTURES    1
+
 // Per object id, immutable between scene rebuilds: local bounds plus the draw's index range.
 struct GPUCullData {
     GPU_FLOAT3 localCenter;
@@ -77,7 +82,8 @@ struct GPUGLTFMaterial {
     GPU_FLOAT4 metal_rough_factors;
     GPU_INT colorTexID;
     GPU_INT metalRoughTexID;
-    GPU_INT padding[2]; // Keep the host material array stride at 48 bytes.
+    GPU_INT normalTexID; // -1: no normal map
+    GPU_INT flags;       // MATERIAL_FLAG_*
 };
 
 // Per-object data read by the mesh and cull shaders, indexed by object id (= draw firstInstance).
@@ -126,7 +132,8 @@ static_assert(offsetof(GPUGLTFMaterial, colorFactors) == 0);
 static_assert(offsetof(GPUGLTFMaterial, metal_rough_factors) == 16);
 static_assert(offsetof(GPUGLTFMaterial, colorTexID) == 32);
 static_assert(offsetof(GPUGLTFMaterial, metalRoughTexID) == 36);
-static_assert(offsetof(GPUGLTFMaterial, padding) == 40);
+static_assert(offsetof(GPUGLTFMaterial, normalTexID) == 40);
+static_assert(offsetof(GPUGLTFMaterial, flags) == 44);
 
 static_assert(sizeof(GPUSceneData) == 336);
 static_assert(offsetof(GPUSceneData, view) == 0);

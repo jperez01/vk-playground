@@ -30,6 +30,15 @@ public:
     // Copies `size` bytes into the start of `dst` (needs TRANSFER_DST usage) and makes them visible to shader storage reads.
     void uploadBuffer(VkBuffer dst, const void* data, size_t size);
     AllocatedImage uploadImage(void* data, VkExtent3D size, VkFormat format, VkImageUsageFlags usage, bool mipmapped);
+
+    // One level of a pre-built mip chain inside the buffer passed to uploadImageMips.
+    struct MipRegion {
+        size_t bufferOffset; // multiple of the format's block size in bytes
+        uint32_t width;
+        uint32_t height;
+    };
+    // Uploads `mips` (largest first) of a block-compressed image as stored; no mip generation.
+    AllocatedImage uploadImageMips(const void* data, size_t dataSize, VkFormat format, VkImageUsageFlags usage, std::span<const MipRegion> mips);
     void submitAndWait();
 
 private:

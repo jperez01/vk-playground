@@ -27,14 +27,19 @@ AllocatedBuffer vkutil::createBuffer(VmaAllocator allocator, size_t allocSize, V
 }
 
 AllocatedImage vkutil::createImage(VkDevice device, VmaAllocator allocator, VkExtent3D size, VkFormat format, VkImageUsageFlags usage, bool hasMipMaps) {
+    const uint32_t mipLevels = hasMipMaps
+        ? static_cast<uint32_t>(std::floor(std::log2(std::max(size.width, size.height)))) + 1
+        : 1;
+    return createImageWithMips(device, allocator, size, format, usage, mipLevels);
+}
+
+AllocatedImage vkutil::createImageWithMips(VkDevice device, VmaAllocator allocator, VkExtent3D size, VkFormat format, VkImageUsageFlags usage, uint32_t mipLevels) {
     AllocatedImage image = {};
     image.imageFormat = format;
     image.imageExtent = size;
 
     VkImageCreateInfo imgInfo = vkinit::imageCreateInfo(format, usage, size);
-    if (hasMipMaps) {
-        imgInfo.mipLevels = static_cast<uint32_t>(std::floor(std::log2(std::max(size.width, size.height)))) + 1;
-    }
+    imgInfo.mipLevels = mipLevels;
 
     VmaAllocationCreateInfo allocInfo = {};
     allocInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;

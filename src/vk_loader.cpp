@@ -255,6 +255,7 @@ std::optional<std::shared_ptr<LoadedScene>> loadGltf(VulkanEngine* engine, std::
         file.materials[uniqueKey(file.materials, mat.name, materials.size() - 1)] = newMat;
 
         GPUGLTFMaterial constants{};
+        constants.normalTexID = -1;
         constants.colorFactors.x = mat.pbrData.baseColorFactor[0];
         constants.colorFactors.y = mat.pbrData.baseColorFactor[1];
         constants.colorFactors.z = mat.pbrData.baseColorFactor[2];
@@ -307,6 +308,7 @@ std::optional<std::shared_ptr<LoadedScene>> loadGltf(VulkanEngine* engine, std::
         file.materials[uniqueKey(file.materials, "default", materials.size() - 1)] = defaultMat;
 
         GPUGLTFMaterial constants{};
+        constants.normalTexID = -1;
         constants.colorFactors = glm::vec4(1.f);
         constants.metal_rough_factors = glm::vec4(1.f, 1.f, 0.f, 0.f);
         constants.colorTexID = engine->addGlobalTexture(engine->whiteImage.imageView, engine->defaultSamplerLinear);
@@ -486,16 +488,42 @@ std::optional<std::shared_ptr<LoadedScene>> loadModel(VulkanEngine* engine, cons
     auto scene = std::make_shared<LoadedScene>();
     scene->owner = engine;
 
-    UploadBatch batch(engine->uploadContext);
+    // Textures are uploaded in chunks so staging memory stays bounded for scenes with gigabytes of textures.
+    constexpr size_t uploadChunkBytes = size_t(256) << 20;
+    std::optional<UploadBatch> batch;
+    batch.emplace(engine->uploadContext);
+    size_t pendingBytes = 0;
 
     for (auto& [path, textureInfo] : model.alreadyLoadedImages) {
-        VkExtent3D extent = { (uint32_t)textureInfo.width, (uint32_t)textureInfo.height, 1 };
-        VkFormat format = textureInfo.type == "texture_diffuse" ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
-        bool mipmapped = extent.width > 2 && extent.height > 2;
-        scene->images[path] = batch.uploadImage(textureInfo.data, extent, format, VK_IMAGE_USAGE_SAMPLED_BIT, mipmapped);
+        const bool srgb = textureInfo.type == "texture_diffuse";
+        size_t uploadedBytes = 0;
+        if (textureInfo.dds) {
+            const DdsInfo& dds = *textureInfo.dds;
+            std::vector<UploadBatch::MipRegion> regions;
+            regions.reserve(dds.mips.size());
+            for (const DdsMip& mip : dds.mips) {
+                regions.push_back({ mip.offset, mip.width, mip.height });
+            }
+            uploadedBytes = dds.mips.back().offset + dds.mips.back().size;
+            scene->images[path] = batch->uploadImageMips(textureInfo.data, uploadedBytes, ddsVkFormat(dds.format, srgb),
+                VK_IMAGE_USAGE_SAMPLED_BIT, regions);
+        } else {
+            VkExtent3D extent = { (uint32_t)textureInfo.width, (uint32_t)textureInfo.height, 1 };
+            VkFormat format = srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+            bool mipmapped = extent.width > 2 && extent.height > 2;
+            uploadedBytes = size_t(extent.width) * extent.height * 4;
+            scene->images[path] = batch->uploadImage(textureInfo.data, extent, format, VK_IMAGE_USAGE_SAMPLED_BIT, mipmapped);
+        }
 
         stbi_image_free(textureInfo.data);
         textureInfo.data = nullptr;
+
+        pendingBytes += uploadedBytes;
+        if (pendingBytes >= uploadChunkBytes) {
+            batch->submitAndWait();
+            batch.emplace(engine->uploadContext);
+            pendingBytes = 0;
+        }
     }
 
     size_t materialCount = std::max<size_t>(model.materialInfo.size(), 1);
@@ -509,23 +537,36 @@ std::optional<std::shared_ptr<LoadedScene>> loadModel(VulkanEngine* engine, cons
     std::vector<std::shared_ptr<GLTFMaterial>> materials;
     for (size_t i = 0; i < materialCount; i++) {
         VkImageView colorView = engine->whiteImage.imageView;
+        VkImageView metalRoughView = engine->whiteImage.imageView;
+        VkImageView normalView = VK_NULL_HANDLE;
+        bool hasColor = false, hasMetalRough = false;
         if (i < model.materialInfo.size()) {
             const MaterialInfo& info = model.materialInfo[i];
             for (size_t t = 0; t < info.texturePaths.size(); t++) {
-                if (info.textureFileTypes[t] != "texture_diffuse") continue;
                 auto foundImage = scene->images.find(info.texturePaths[t]);
-                if (foundImage != scene->images.end()) {
-                    colorView = foundImage->second.imageView;
-                    break;
+                if (foundImage == scene->images.end()) continue;
+                const std::string& type = info.textureFileTypes[t];
+                VkImageView view = foundImage->second.imageView;
+                if (type == "texture_diffuse" && !hasColor) {
+                    colorView = view;
+                    hasColor = true;
+                } else if (type == "texture_specular" && !hasMetalRough) {
+                    metalRoughView = view;
+                    hasMetalRough = true;
+                } else if (type == "texture_normal" && normalView == VK_NULL_HANDLE) {
+                    normalView = view;
                 }
             }
         }
 
         GPUGLTFMaterial constants{};
         constants.colorFactors = glm::vec4(1.f);
-        constants.metal_rough_factors = glm::vec4(1.f, 1.f, 0.f, 0.f);
+        // Without an occlusion/roughness/metalness map: fully rough dielectric. With one, the map drives both.
+        constants.metal_rough_factors = hasMetalRough ? glm::vec4(1.f, 1.f, 0.f, 0.f) : glm::vec4(0.f, 0.8f, 0.f, 0.f);
         constants.colorTexID = engine->addGlobalTexture(colorView, engine->defaultSamplerLinear);
-        constants.metalRoughTexID = engine->addGlobalTexture(engine->whiteImage.imageView, engine->defaultSamplerLinear);
+        constants.metalRoughTexID = engine->addGlobalTexture(metalRoughView, engine->defaultSamplerLinear);
+        constants.normalTexID = normalView != VK_NULL_HANDLE ? engine->addGlobalTexture(normalView, engine->defaultSamplerLinear) : -1;
+        constants.flags = hasColor ? MATERIAL_FLAG_PBR_TEXTURES : 0;
         sceneMaterialConstants[i] = constants;
 
         auto newMat = std::make_shared<GLTFMaterial>();
@@ -579,21 +620,24 @@ std::optional<std::shared_ptr<LoadedScene>> loadModel(VulkanEngine* engine, cons
     }
 
     if (!vertices.empty()) {
-        auto shared = std::make_shared<GPUMeshBuffers>(batch.uploadMesh(indices, vertices));
+        auto shared = std::make_shared<GPUMeshBuffers>(batch->uploadMesh(indices, vertices));
         for (auto& meshAsset : meshAssets) {
             meshAsset->meshBuffers = shared;
         }
     }
 
-    for (size_t i = 0; i < meshAssets.size(); i++) {
+    // One node per placement in the model's node hierarchy; instances of a mesh share its MeshAsset.
+    for (size_t i = 0; i < model.instances.size(); i++) {
+        const MeshInstance& instance = model.instances[i];
+        if (instance.meshIndex >= meshAssets.size()) continue;
         auto node = std::make_shared<MeshNode>();
-        node->mesh = meshAssets[i];
-        node->localTransform = glm::mat4(1.f);
-        node->worldTransform = glm::mat4(1.f);
+        node->mesh = meshAssets[instance.meshIndex];
+        node->localTransform = instance.worldTransform;
+        node->worldTransform = instance.worldTransform;
         scene->nodes["node" + std::to_string(i)] = node;
         scene->topNodes.push_back(node);
     }
 
-    batch.submitAndWait();
+    batch->submitAndWait();
     return scene;
 }

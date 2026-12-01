@@ -24,6 +24,8 @@ add_executable (demo
   scene.h
   scene.cpp
   model/model.cpp
+  model/dds.cpp
+  model/dds.h
   model/model.h
         app/application.cpp
         app/application.h
