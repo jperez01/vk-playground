@@ -69,6 +69,7 @@ struct EditorState {
     bool focusPrimaryPanes = false;
     std::vector<FileEntry> files;
     std::string selectedFile;
+    std::string pendingSelection;
     std::weak_ptr<Node> selectedNode;
     Editor::TransformGizmo transformGizmo;
     std::optional<StatsSnapshot> statsSnapshot;
@@ -383,18 +384,21 @@ void drawBackground(VulkanEngine& engine)
 
 void Editor::handleUi(VulkanEngine* engine, Camera& camera)
 {
+    if (!state.pendingSelection.empty()) {
+        if (engine->loadedScenes.contains(state.pendingSelection)) {
+            state.selectedFile = state.pendingSelection;
+            state.selectedNode.reset();
+            state.pendingSelection.clear();
+        } else if (!engine->assetStreamer.isLoading(state.pendingSelection)) {
+            state.pendingSelection.clear();
+        }
+    }
     if (ImGui::BeginMainMenuBar()) {
         if (ImGui::BeginMenu("File")) {
             if (ImGui::MenuItem("Load")) {
                 if (auto path = openFileDialog()) {
                     const auto source = std::filesystem::absolute(*path).lexically_normal().string();
-                    if (auto scene = loadModel(engine, source)) {
-                        engine->setScene(source, *scene);
-                        state.selectedFile = source;
-                        state.selectedNode.reset();
-                    } else {
-                        fmt::println("Failed to load model {}", source);
-                    }
+                    if (engine->assetStreamer.requestLoad(source)) state.pendingSelection = source;
                 }
             }
             ImGui::EndMenu();
@@ -441,6 +445,14 @@ void Editor::handleUi(VulkanEngine* engine, Camera& camera)
             ImGui::MenuItem("Local axes", nullptr, &gizmo.localSpace);
             ImGui::TextDisabled("Scaling always uses local axes.");
             ImGui::EndMenu();
+        }
+        for (const AssetLoadStatus& load : engine->assetStreamer.status()) {
+            ImGui::Separator();
+            if (load.importing) {
+                ImGui::TextDisabled("Loading %s: importing", load.fileName.c_str());
+            } else {
+                ImGui::TextDisabled("Loading %s: textures %u/%u", load.fileName.c_str(), load.texturesDone, load.texturesTotal);
+            }
         }
         ImGui::EndMainMenuBar();
     }

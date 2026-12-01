@@ -62,9 +62,9 @@ size_t blockBytes(DdsBlockFormat format)
 
 } // namespace
 
-std::optional<DdsInfo> parseDds(const unsigned char* bytes, size_t size)
+std::optional<DdsInfo> parseDds(const unsigned char* bytes, size_t headerSize, size_t size)
 {
-    if (size < 4 + DDS_HEADER_SIZE || readU32(bytes) != DDS_MAGIC) return std::nullopt;
+    if (headerSize < 4 + DDS_HEADER_SIZE || readU32(bytes) != DDS_MAGIC) return std::nullopt;
     const unsigned char* header = bytes + 4;
     if (readU32(header) != DDS_HEADER_SIZE) return std::nullopt;
 
@@ -76,7 +76,7 @@ std::optional<DdsInfo> parseDds(const unsigned char* bytes, size_t size)
     std::optional<DdsBlockFormat> block;
     const uint32_t fourCC = readU32(header + OFF_FOURCC);
     if (fourCC == makeFourCC('D', 'X', '1', '0')) {
-        if (size < dataOffset + DDS_DX10_HEADER_SIZE) return std::nullopt;
+        if (headerSize < dataOffset + DDS_DX10_HEADER_SIZE) return std::nullopt;
         const unsigned char* dx10 = bytes + dataOffset;
         const uint32_t arraySize = readU32(dx10 + 12);
         if (readU32(dx10 + 4) != DX10_DIMENSION_TEXTURE2D || arraySize != 1) return std::nullopt;

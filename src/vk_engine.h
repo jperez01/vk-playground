@@ -23,6 +23,7 @@
 #include "editor_guides.h"
 #include "gpu_scene.h"
 #include "gpu_culler.h"
+#include "asset_streamer.h"
 #include <vk_deletion_queue.h>
 #include <vk_descriptors.h>
 #include <vk_pipelines.h>
@@ -167,6 +168,10 @@ public:
     uint32_t globalTextureCount{ 0 };
     std::map<std::pair<VkImageView, VkSampler>, int> globalTextureSlots;
     int addGlobalTexture(VkImageView view, VkSampler sampler);
+    // Takes a fresh slot (no dedup) bound to `placeholder` in every frame set; retargetGlobalTexture swaps it later.
+    int reserveGlobalTexture(VkImageView placeholder, VkSampler sampler);
+    // Call only while recording the current frame. Rewrites this frame's set now and the others when their frame begins.
+    void retargetGlobalTexture(int slot, VkImageView view, VkSampler sampler);
     void forgetGlobalTexture(VkImageView view);
     void forgetGlobalSampler(VkSampler sampler);
 
@@ -203,6 +208,8 @@ public:
 	AllocatedImage blackImage;
 	AllocatedImage greyImage;
 	AllocatedImage errorCheckerboardImage;
+	AllocatedImage flatNormalImage;
+	AllocatedImage neutralOrmImage;
 
 	VkSampler defaultSamplerLinear;
 	VkSampler defaultSamplerNearest;
@@ -243,15 +250,27 @@ public:
     std::unordered_map<std::string, std::shared_ptr<LoadedScene>> loadedScenes;
     void setScene(const std::string& key, std::shared_ptr<LoadedScene> scene);
 
+    AssetStreamer assetStreamer;
+
     float renderScale = 1;
 
     bool resizeRequested{false};
     VkPresentModeKHR presentMode { VK_PRESENT_MODE_FIFO_KHR };
     bool freezeRendering{false};
 private:
+    struct PendingTextureWrite {
+        int slot;
+        VkImageView view;
+        VkSampler sampler;
+    };
+    std::array<std::vector<PendingTextureWrite>, FRAME_OVERLAP> pendingTextureWrites;
+    void writeGlobalTexture(VkDescriptorSet set, int slot, VkImageView view, VkSampler sampler);
+    void applyPendingTextureWrites(uint32_t slot);
+
     uint64_t gpuSceneVersion { 0 }; // sceneStructureVersion the GPU scene was built for
-    // Bumped whenever a scene is loaded or replaced; updateScene rebuilds the GPU scene on a mismatch.
-    // Starts at 1 so the first updateScene builds it (gpuSceneVersion starts at 0).
+    std::array<uint64_t, FRAME_OVERLAP> slotSceneVersion {}; // gpuSceneVersion each slot's descriptors were written for
+    // Bumped whenever a scene is loaded or replaced; draw() rebuilds the GPU scene on a mismatch.
+    // Starts at 1 so the first frame builds it (gpuSceneVersion starts at 0).
     uint64_t sceneStructureVersion { 1 };
 
     // Persistent object table and buffers, shared by the CPU and GPU draw paths.
@@ -261,8 +280,10 @@ private:
 
     CpuDrawList cpuDrawList;
 
-    // Waits for the GPU, then rebuilds the GpuScene and everything bound to it (cull buffers, object descriptors).
-    void rebuildGpuScene();
+    // Rebuilds the GpuScene and records its upload; frames in flight keep the old buffers and each slot rebinds on its turn.
+    void rebuildGpuScene(VkCommandBuffer cmd);
+    // Rebinds `slot`'s object and cull descriptors to the current GpuScene buffers if they are stale. The slot must be idle.
+    void syncGpuSceneSlot(uint32_t slot);
     // Collects last stats, prepares and records the cull dispatch for the current slot; returns the CPU time spent.
     std::chrono::steady_clock::duration recordGpuCulling(VkCommandBuffer cmd);
     void writeSceneData();

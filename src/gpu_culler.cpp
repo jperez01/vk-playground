@@ -51,27 +51,26 @@ void GpuCuller::init(VkDevice device, VmaAllocator allocator, DescriptorAllocato
     }
 }
 
-void GpuCuller::resize(const GpuScene& scene)
+void GpuCuller::resizeSlot(uint32_t slot, const GpuScene& scene)
 {
     const uint32_t opaqueCount = scene.opaqueCount();
     const uint32_t transparentTotal = static_cast<uint32_t>(scene.transparentIds().size());
-    for (Frame& frame : frames_) {
-        // Compacted records: at most one per opaque object. GPU-only.
-        frame.compacted = vkutil::createBuffer(allocator_,
-            sizeof(VkDrawIndexedIndirectCommand) * std::max<uint32_t>(opaqueCount, 1),
-            VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-        // GPU-only: cleared with vkCmdFillBuffer and incremented by shader atomics, never touched by the host.
-        frame.runCounts = vkutil::createBuffer(allocator_,
-            sizeof(uint32_t) * std::max<size_t>(scene.opaqueRuns().size(), 1),
-            VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
-        frame.transparentWork = vkutil::createBuffer(allocator_,
-            sizeof(uint32_t) * std::max<uint32_t>(transparentTotal, 1),
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vkutil::HOST_WRITE_MAPPED);
-        frame.transparentCommands = vkutil::createBuffer(allocator_,
-            sizeof(VkDrawIndexedIndirectCommand) * std::max<uint32_t>(transparentTotal, 1),
-            VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-        writeDescriptor(frame, scene);
-    }
+    Frame& frame = frames_[slot];
+    // Compacted records: at most one per opaque object. GPU-only.
+    frame.compacted = vkutil::createBuffer(allocator_,
+        sizeof(VkDrawIndexedIndirectCommand) * std::max<uint32_t>(opaqueCount, 1),
+        VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    // GPU-only: cleared with vkCmdFillBuffer and incremented by shader atomics, never touched by the host.
+    frame.runCounts = vkutil::createBuffer(allocator_,
+        sizeof(uint32_t) * std::max<size_t>(scene.opaqueRuns().size(), 1),
+        VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+    frame.transparentWork = vkutil::createBuffer(allocator_,
+        sizeof(uint32_t) * std::max<uint32_t>(transparentTotal, 1),
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vkutil::HOST_WRITE_MAPPED);
+    frame.transparentCommands = vkutil::createBuffer(allocator_,
+        sizeof(VkDrawIndexedIndirectCommand) * std::max<uint32_t>(transparentTotal, 1),
+        VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    writeDescriptor(frame, scene);
 }
 
 // Writes all nine cull bindings of one slot.

@@ -22,6 +22,7 @@ struct Mesh {
     std::vector<uint32_t> indices;
     std::string name;
     unsigned int materialIndex;
+    glm::vec3 boundsMin { 0.f }, boundsMax { 0.f };
 };
 
 // One placement of a mesh in the scene, with the full node-hierarchy transform baked in.
@@ -30,23 +31,16 @@ struct MeshInstance {
     glm::mat4 worldTransform;
 };
 
-struct TextureInfo {
-    // Allocated with malloc; release with stbi_image_free. Decoded RGBA8 pixels, or the whole DDS file when `dds` is set.
-    unsigned char* data { nullptr };
-
-    std::string path;
-    std::string type;
-
-    int width { 0 };
-    int height { 0 };
-    int channels { 0 };
-
-    // Set for block-compressed textures; the mips are uploaded as stored in `data`.
-    std::optional<DdsInfo> dds;
+struct TextureRef {
+    std::string path;                    // resolved file path, or overallPath + embedded name
+    std::string type;                    // type name of the first material reference ("texture_diffuse", ...)
+    std::vector<unsigned char> encoded;  // embedded compressed bytes (aiTexture mHeight == 0)
+    std::vector<unsigned char> rgba;     // embedded raw texels as RGBA8 (aiTexture mHeight != 0)
+    uint32_t width { 0 }, height { 0 };
 };
 
 struct MaterialInfo {
-    std::vector<std::string> texturePaths;
+    std::vector<uint32_t> textureIndices;
     std::vector<std::string> textureFileTypes;
 };
 
@@ -60,17 +54,16 @@ public:
     std::vector<Mesh> meshes;
     std::vector<MeshInstance> instances;
     std::vector<MaterialInfo> materialInfo;
-    std::unordered_map<std::string, TextureInfo> alreadyLoadedImages;
+    std::vector<TextureRef> textures;
 
 private:
+    std::unordered_map<std::string, uint32_t> textureIndexByPath;
     void populateMeshBuffer(const aiScene* scene);
     void populateInstances(const aiScene* scene);
     void populateTextures(const aiScene* scene);
 
     std::string resolveTexturePath(const std::string& assimpPath) const;
-    std::vector<std::string> loadMaterialTextures(const aiScene *scene, const aiMaterial *material, aiTextureType type, std::string typeName);
-    std::optional<TextureInfo> loadTexture(const char* path, void* dataBuffer, unsigned int bufferSize);
-    std::optional<TextureInfo> loadDdsTexture(const char* path);
+    std::vector<uint32_t> loadMaterialTextures(const aiScene *scene, const aiMaterial *material, aiTextureType type, std::string typeName);
 };
 
 

@@ -91,11 +91,11 @@ void GpuScene::init(VmaAllocator allocator)
     allocator_ = allocator;
 }
 
-void GpuScene::rebuild(const SceneMap& scenes, UploadContext& upload)
+void GpuScene::rebuild(const SceneMap& scenes, VkCommandBuffer cmd)
 {
     collectObjects(scenes);
     const std::vector<GPUCullWorkItem> opaqueWork = buildOpaqueWork();
-    uploadPersistentBuffers(upload, opaqueWork);
+    uploadPersistentBuffers(cmd, opaqueWork);
 }
 
 void GpuScene::collectObjects(const SceneMap& scenes)
@@ -132,11 +132,12 @@ std::vector<GPUCullWorkItem> GpuScene::buildOpaqueWork()
     return opaqueWork;
 }
 
-void GpuScene::uploadPersistentBuffers(UploadContext& upload, std::span<const GPUCullWorkItem> opaqueWork)
+void GpuScene::uploadPersistentBuffers(VkCommandBuffer cmd, std::span<const GPUCullWorkItem> opaqueWork)
 {
     // Minimum of one element keeps every descriptor valid for the empty scene.
     constexpr VkBufferUsageFlags deviceStorage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     const size_t entries = std::max<size_t>(objects_.size(), 1);
+    // Assigning drops the previous buffers through the deletion queue, so frames still in flight keep using them.
     objectBuffer_ = vkutil::createBuffer(allocator_, sizeof(GPUObjectData) * entries, deviceStorage);
     cullDataBuffer_ = vkutil::createBuffer(allocator_, sizeof(GPUCullData) * entries, deviceStorage);
     opaqueWorkBuffer_ = vkutil::createBuffer(allocator_,
@@ -144,21 +145,36 @@ void GpuScene::uploadPersistentBuffers(UploadContext& upload, std::span<const GP
 
     if (objects_.empty()) return;
 
-    std::vector<GPUObjectData> objectData;
-    std::vector<GPUCullData> cullData;
-    objectData.reserve(objects_.size());
-    cullData.reserve(objects_.size());
-    for (const GpuSceneObject& o : objects_) {
-        objectData.push_back(makeObjectData(o));
-        cullData.push_back({ o.bounds.origin, o.indexCount, o.bounds.extents, o.firstIndex });
+    const size_t objectBytes = sizeof(GPUObjectData) * objects_.size();
+    const size_t cullBytes = sizeof(GPUCullData) * objects_.size();
+    const size_t workBytes = sizeof(GPUCullWorkItem) * opaqueWork.size();
+    // The staging buffer dies at the end of this call; its deferred destruction outlives this frame's submit.
+    AllocatedBuffer staging = vkutil::createBuffer(allocator_, objectBytes + cullBytes + workBytes,
+        VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vkutil::HOST_WRITE_MAPPED);
+    auto* base = static_cast<char*>(staging.info.pMappedData);
+    auto* objectData = reinterpret_cast<GPUObjectData*>(base);
+    auto* cullData = reinterpret_cast<GPUCullData*>(base + objectBytes);
+    for (size_t i = 0; i < objects_.size(); i++) {
+        const GpuSceneObject& o = objects_[i];
+        objectData[i] = makeObjectData(o);
+        cullData[i] = { o.bounds.origin, o.indexCount, o.bounds.extents, o.firstIndex };
     }
-    UploadBatch batch(upload);
-    batch.uploadBuffer(objectBuffer_.buffer, objectData.data(), sizeof(GPUObjectData) * objectData.size());
-    batch.uploadBuffer(cullDataBuffer_.buffer, cullData.data(), sizeof(GPUCullData) * cullData.size());
-    if (!opaqueWork.empty()) {
-        batch.uploadBuffer(opaqueWorkBuffer_.buffer, opaqueWork.data(), sizeof(GPUCullWorkItem) * opaqueWork.size());
+    if (workBytes > 0) {
+        memcpy(base + objectBytes + cullBytes, opaqueWork.data(), workBytes);
     }
-    batch.submitAndWait();
+    VK_CHECK(vmaFlushAllocation(allocator_, staging.allocation, 0, VK_WHOLE_SIZE));
+
+    const VkBufferCopy objectCopy { 0, 0, objectBytes };
+    vkCmdCopyBuffer(cmd, staging.buffer, objectBuffer_.buffer, 1, &objectCopy);
+    const VkBufferCopy cullCopy { objectBytes, 0, cullBytes };
+    vkCmdCopyBuffer(cmd, staging.buffer, cullDataBuffer_.buffer, 1, &cullCopy);
+    if (workBytes > 0) {
+        const VkBufferCopy workCopy { objectBytes + cullBytes, 0, workBytes };
+        vkCmdCopyBuffer(cmd, staging.buffer, opaqueWorkBuffer_.buffer, 1, &workCopy);
+    }
+    vkutil::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+        VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+        VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
 }
 
 void GpuScene::markTransformsDirty(const Node& node)

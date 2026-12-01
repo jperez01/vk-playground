@@ -7,10 +7,10 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
-#include <fstream>
 #include <iostream>
 #include <ostream>
-#include <stb_image.h>
+#include <execution>
+#include <numeric>
 #include <assimp/Importer.hpp>
 #include <assimp/metadata.h>
 #include <assimp/postprocess.h>
@@ -52,12 +52,6 @@ glm::mat4 axisConversion(const aiScene* scene)
     return m;
 }
 
-bool hasDdsExtension(const char* path)
-{
-    const std::string ext = std::filesystem::path(path).extension().string();
-    return ext.size() == 4 && std::tolower(ext[1]) == 'd' && std::tolower(ext[2]) == 'd' && std::tolower(ext[3]) == 's';
-}
-
 } // namespace
 
 Model::Model(const std::string& filePath) {
@@ -81,46 +75,57 @@ Model::Model(const std::string& filePath) {
 }
 
 void Model::populateMeshBuffer(const aiScene* scene) {
-    for (unsigned int i = 0; i < scene->mNumMeshes; i++) {
-        aiMesh* mesh = scene->mMeshes[i];
-        Mesh newMesh;
+    meshes.resize(scene->mNumMeshes);
+    std::vector<unsigned int> ids(scene->mNumMeshes);
+    std::iota(ids.begin(), ids.end(), 0u);
+
+    std::for_each(std::execution::par, ids.begin(), ids.end(), [&](unsigned int id) {
+        aiMesh* mesh = scene->mMeshes[id];
+        Mesh& newMesh = meshes[id];
         newMesh.materialIndex = mesh->mMaterialIndex;
         newMesh.name = mesh->mName.C_Str();
         newMesh.vertices.resize(mesh->mNumVertices);
         newMesh.indices.resize(mesh->mNumFaces * 3);
-        for (unsigned int i = 0; i < mesh->mNumVertices; i++) {
+        glm::vec3 minpos(0.f), maxpos(0.f);
+        for (unsigned int v = 0; v < mesh->mNumVertices; v++) {
             Vertex vertex;
-            vertex.position.x = mesh->mVertices[i].x;
-            vertex.position.y = mesh->mVertices[i].y;
-            vertex.position.z = mesh->mVertices[i].z;
+            vertex.position.x = mesh->mVertices[v].x;
+            vertex.position.y = mesh->mVertices[v].y;
+            vertex.position.z = mesh->mVertices[v].z;
             if (mesh->mNormals) {
-                vertex.normal.x = mesh->mNormals[i].x;
-                vertex.normal.y = mesh->mNormals[i].y;
-                vertex.normal.z = mesh->mNormals[i].z;
+                vertex.normal.x = mesh->mNormals[v].x;
+                vertex.normal.y = mesh->mNormals[v].y;
+                vertex.normal.z = mesh->mNormals[v].z;
             } else {
                 vertex.normal = glm::vec3(0.f, 1.f, 0.f);
             }
             if (mesh->mTextureCoords[0]) {
-                vertex.uv_x = mesh->mTextureCoords[0][i].x;
-                vertex.uv_y = mesh->mTextureCoords[0][i].y;
+                vertex.uv_x = mesh->mTextureCoords[0][v].x;
+                vertex.uv_y = mesh->mTextureCoords[0][v].y;
             } else {
                 vertex.uv_x = 0.f;
                 vertex.uv_y = 0.f;
             }
             vertex.color = glm::vec4(1.f);
 
-            newMesh.vertices[i] = vertex;
+            if (v == 0) {
+                minpos = maxpos = vertex.position;
+            } else {
+                minpos = glm::min(minpos, vertex.position);
+                maxpos = glm::max(maxpos, vertex.position);
+            }
+            newMesh.vertices[v] = vertex;
         }
+        newMesh.boundsMin = minpos;
+        newMesh.boundsMax = maxpos;
 
-        for (unsigned int i = 0; i < mesh->mNumFaces; i++) {
-            aiFace& face = mesh->mFaces[i];
+        for (unsigned int f = 0; f < mesh->mNumFaces; f++) {
+            aiFace& face = mesh->mFaces[f];
             for (unsigned int j = 0; j < face.mNumIndices; j++) {
-                newMesh.indices[i * 3 + j] = face.mIndices[j];
+                newMesh.indices[f * 3 + j] = face.mIndices[j];
             }
         }
-
-        meshes.push_back(newMesh);
-    }
+    });
 }
 
 void Model::populateInstances(const aiScene* scene) {
@@ -164,17 +169,16 @@ void Model::populateTextures(const aiScene *scene) {
 
     for (unsigned int i = 0; i < scene->mNumMaterials; i++) {
         aiMaterial* material = scene->mMaterials[i];
-        std::vector<std::string> allTexturePaths;
-        std::vector<std::string> allTextureTypes;
+        MaterialInfo info;
         for (auto& [assimpType, typeName] : textureTypes) {
-            auto texturePaths = loadMaterialTextures(scene, material, assimpType, typeName);
-            allTexturePaths.insert(allTexturePaths.end(), texturePaths.begin(), texturePaths.end());
-            for (auto path: texturePaths) {
-                allTextureTypes.push_back(typeName);
+            auto indices = loadMaterialTextures(scene, material, assimpType, typeName);
+            for (uint32_t index : indices) {
+                info.textureIndices.push_back(index);
+                info.textureFileTypes.push_back(typeName);
             }
         }
 
-        materialInfo.push_back(MaterialInfo(allTexturePaths, allTextureTypes));
+        materialInfo.push_back(std::move(info));
     }
 }
 
@@ -199,112 +203,51 @@ std::string Model::resolveTexturePath(const std::string& assimpPath) const {
     return candidates[0].lexically_normal().string();
 }
 
-std::vector<std::string> Model::loadMaterialTextures(const aiScene *scene, const aiMaterial *material, aiTextureType type,
+std::vector<uint32_t> Model::loadMaterialTextures(const aiScene *scene, const aiMaterial *material, aiTextureType type,
     std::string typeName) {
-    std::vector<std::string> materialTexturePaths;
+    std::vector<uint32_t> indicesOut;
 
     auto numTextures = material->GetTextureCount(type);
-    materialTexturePaths.reserve(numTextures);
+    indicesOut.reserve(numTextures);
     for (unsigned int i = 0; i < numTextures; i++) {
         aiString str;
         material->GetTexture(type, i, &str);
 
         const aiTexture* embeddedTexture = scene->GetEmbeddedTexture(str.C_Str());
         const std::string finalPath = embeddedTexture ? overallPath + str.C_Str() : resolveTexturePath(str.C_Str());
-        auto foundImage = alreadyLoadedImages.find(finalPath);
-        if (foundImage == alreadyLoadedImages.end()) {
-            std::optional<TextureInfo> textureResult;
-            if (embeddedTexture && embeddedTexture->mHeight == 0) {
-                // compressed image, mWidth is its size in bytes
-                textureResult = loadTexture(finalPath.c_str(), embeddedTexture->pcData, embeddedTexture->mWidth);
-            } else if (embeddedTexture) {
-                // raw texels, converted to RGBA
-                const size_t texelCount = static_cast<size_t>(embeddedTexture->mWidth) * embeddedTexture->mHeight;
-                auto* pixels = static_cast<unsigned char*>(malloc(texelCount * 4));
-                if (pixels) {
-                    for (size_t t = 0; t < texelCount; t++) {
-                        const aiTexel& texel = embeddedTexture->pcData[t];
-                        pixels[t * 4 + 0] = texel.r;
-                        pixels[t * 4 + 1] = texel.g;
-                        pixels[t * 4 + 2] = texel.b;
-                        pixels[t * 4 + 3] = texel.a;
-                    }
-                    TextureInfo rawInfo;
-                    rawInfo.data = pixels;
-                    rawInfo.width = embeddedTexture->mWidth;
-                    rawInfo.height = embeddedTexture->mHeight;
-                    rawInfo.channels = 4;
-                    textureResult = std::move(rawInfo);
-                }
-            } else {
-                textureResult = loadTexture(finalPath.c_str(), nullptr, 0);
-            }
-
-            if (textureResult.has_value()) {
-                auto textureInfo = std::move(textureResult.value());
-                textureInfo.type = typeName;
-                textureInfo.path = finalPath;
-                materialTexturePaths.push_back(finalPath);
-                alreadyLoadedImages[finalPath] = std::move(textureInfo);
-            }
-        } else {
-            materialTexturePaths.push_back(finalPath);
+        auto found = textureIndexByPath.find(finalPath);
+        if (found != textureIndexByPath.end()) {
+            indicesOut.push_back(found->second);
+            continue;
         }
+
+        TextureRef ref;
+        ref.path = finalPath;
+        ref.type = typeName;
+        if (embeddedTexture && embeddedTexture->mHeight == 0) {
+            // compressed image, mWidth is its size in bytes
+            const auto* bytes = reinterpret_cast<const unsigned char*>(embeddedTexture->pcData);
+            ref.encoded.assign(bytes, bytes + embeddedTexture->mWidth);
+        } else if (embeddedTexture) {
+            // raw texels, converted to RGBA
+            const size_t texelCount = static_cast<size_t>(embeddedTexture->mWidth) * embeddedTexture->mHeight;
+            ref.rgba.resize(texelCount * 4);
+            for (size_t t = 0; t < texelCount; t++) {
+                const aiTexel& texel = embeddedTexture->pcData[t];
+                ref.rgba[t * 4 + 0] = texel.r;
+                ref.rgba[t * 4 + 1] = texel.g;
+                ref.rgba[t * 4 + 2] = texel.b;
+                ref.rgba[t * 4 + 3] = texel.a;
+            }
+            ref.width = embeddedTexture->mWidth;
+            ref.height = embeddedTexture->mHeight;
+        }
+
+        const uint32_t index = static_cast<uint32_t>(textures.size());
+        textures.push_back(std::move(ref));
+        textureIndexByPath.emplace(finalPath, index);
+        indicesOut.push_back(index);
     }
 
-    return materialTexturePaths;
-}
-
-std::optional<TextureInfo> Model::loadDdsTexture(const char *path) {
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    if (!file) {
-        std::cerr << "Failed to open texture " << path << std::endl;
-        return {};
-    }
-    const size_t fileSize = static_cast<size_t>(file.tellg());
-    auto* bytes = static_cast<unsigned char*>(malloc(fileSize));
-    if (!bytes) return {};
-    file.seekg(0);
-    if (!file.read(reinterpret_cast<char*>(bytes), static_cast<std::streamsize>(fileSize))) {
-        std::cerr << "Failed to read texture " << path << std::endl;
-        free(bytes);
-        return {};
-    }
-
-    auto dds = parseDds(bytes, fileSize);
-    if (!dds) {
-        std::cerr << "Unsupported DDS texture (only 2D BC1-BC5/BC7 are supported) " << path << std::endl;
-        free(bytes);
-        return {};
-    }
-
-    TextureInfo info;
-    info.data = bytes;
-    info.width = static_cast<int>(dds->width);
-    info.height = static_cast<int>(dds->height);
-    info.channels = 4;
-    info.path = path;
-    info.dds = std::move(dds);
-    return info;
-}
-
-std::optional<TextureInfo> Model::loadTexture(const char *path, void *dataBuffer, unsigned int bufferSize) {
-    unsigned char* finalLoadedData = nullptr;
-    TextureInfo info;
-    if (dataBuffer && bufferSize != 0) {
-        finalLoadedData = stbi_load_from_memory((const stbi_uc *)dataBuffer, bufferSize, &info.width, &info.height, &info.channels, 4);
-    } else {
-        if (hasDdsExtension(path)) return loadDdsTexture(path);
-        finalLoadedData = stbi_load(path, &info.width, &info.height, &info.channels, 4);
-        info.path = path;
-    }
-
-    if (!finalLoadedData) {
-        std::cerr << "Failed to load texture " << path << std::endl;
-
-        return {};
-    }
-    info.data = finalLoadedData;
-
-    return info;
+    return indicesOut;
 }

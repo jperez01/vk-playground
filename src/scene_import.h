@@ -1,0 +1,55 @@
+// CPU-only description of an imported scene; building it needs no Vulkan calls, so it is safe on worker threads.
+
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include <glm/glm.hpp>
+
+#include "scene.h" // Bounds
+#include <vk_types.h> // Vertex, GPUGLTFMaterial
+
+enum class TextureRole : uint8_t { Color, MetalRough, Normal }; // picks the placeholder and the failure fallback
+
+struct TextureRequest {
+    std::string key;                     // key in LoadedScene::images; the resolved file path
+    std::string filePath;                // file to read; empty when `encoded` or `rgba` holds the data
+    std::vector<unsigned char> encoded;  // embedded compressed image (PNG/JPG...) bytes
+    std::vector<unsigned char> rgba;     // embedded raw texels converted to RGBA8
+    uint32_t rgbaWidth { 0 }, rgbaHeight { 0 };
+    TextureRole role { TextureRole::Color };
+    bool srgb { false };                 // true only for Color
+};
+
+struct MaterialImport {
+    GPUGLTFMaterial constants {};        // factors + flags; the *TexID fields are filled at registration
+    int colorTexture { -1 };             // index into SceneImport::textures, -1 = none
+    int metalRoughTexture { -1 };
+    int normalTexture { -1 };
+};
+
+struct SurfaceImport {
+    uint32_t startIndex;
+    uint32_t count;
+    Bounds bounds;
+    uint32_t material;
+};
+struct MeshImport {
+    std::string name;
+    std::vector<SurfaceImport> surfaces;
+};
+struct InstanceImport {
+    uint32_t mesh;
+    glm::mat4 worldTransform;
+};
+
+struct SceneImport {
+    std::vector<Vertex> vertices;          // all meshes share one vertex buffer and one index buffer
+    std::vector<uint32_t> indices;         // already offset by each mesh's first vertex
+    std::vector<MeshImport> meshes;
+    std::vector<InstanceImport> instances;
+    std::vector<MaterialImport> materials; // never empty: one default material is appended if the file has none
+    std::vector<TextureRequest> textures;  // only textures some material binds
+};

@@ -18,6 +18,9 @@ add_executable (demo
   gpu_scene.cpp
   gpu_culler.h
   gpu_culler.cpp
+  asset_streamer.cpp
+  asset_streamer.h
+  scene_import.h
 
   vk_loader.h
   vk_loader.cpp
@@ -38,6 +41,7 @@ add_executable (demo
 )
 
 find_package(assimp CONFIG REQUIRED)
+find_package(Taskflow CONFIG REQUIRED)
 find_package(nfd CONFIG REQUIRED)
 
 set_property(TARGET demo PROPERTY CXX_STANDARD 20)
@@ -45,7 +49,7 @@ set_property(TARGET demo PROPERTY VS_DEBUGGER_WORKING_DIRECTORY $<TARGET_FILE_DI
 
 target_include_directories(demo PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 
-target_link_libraries(demo vkguide_shared rendering_math vkbootstrap imgui imguizmo imviewguizmo fastgltf::fastgltf assimp::assimp nfd::nfd)
+target_link_libraries(demo vkguide_shared rendering_math vkbootstrap imgui imguizmo imviewguizmo fastgltf::fastgltf assimp::assimp nfd::nfd Taskflow::Taskflow)
 add_dependencies(demo RuntimeResources)
 
 add_custom_command(TARGET demo POST_BUILD

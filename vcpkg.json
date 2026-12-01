@@ -47,6 +47,9 @@
   },
     {
       "name": "nativefiledialog-extended"
+    },
+    {
+      "name": "taskflow"
     }
   ]
 }
