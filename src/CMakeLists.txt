@@ -36,6 +36,8 @@ add_executable (demo
         app/ui.h
         app/transform_gizmo.cpp
         app/transform_gizmo.h
+        app/scene_picking.cpp
+        app/scene_picking.h
         app/orientation_widget.cpp
         app/orientation_widget.h
 )

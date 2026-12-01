@@ -249,6 +249,9 @@ public:
 
     std::unordered_map<std::string, std::shared_ptr<LoadedScene>> loadedScenes;
     void setScene(const std::string& key, std::shared_ptr<LoadedScene> scene);
+    // The GPU scene when it matches the loaded scenes, otherwise nullptr (a rebuild is pending).
+    const GpuScene* pickableScene() const { return gpuSceneVersion == sceneStructureVersion ? &gpuScene : nullptr; }
+
 
     AssetStreamer assetStreamer;
 

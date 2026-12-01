@@ -4,6 +4,7 @@
 
 #include <ImGuizmo.h>
 #include <glm/gtc/type_ptr.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/matrix.hpp>
 
 #include <cmath>
@@ -38,7 +39,7 @@ bool isFinite(const glm::mat4& matrix)
 
 }
 
-bool TransformGizmo::draw(Node* node, const glm::mat4& view, const glm::mat4& projection,
+bool TransformGizmo::draw(Node* node, const glm::vec3& localPivot, const glm::mat4& view, const glm::mat4& projection,
     ImVec2 renderPosition, ImVec2 renderSize,
     ImVec2 clipPosition, ImVec2 clipSize, bool pointerAvailable)
 {
@@ -106,7 +107,8 @@ bool TransformGizmo::draw(Node* node, const glm::mat4& view, const glm::mat4& pr
     const auto nativeOperation = gizmoOperation(operation);
     const auto mode = (localSpace || operation == TransformOperation::Scale)
         ? ImGuizmo::LOCAL : ImGuizmo::WORLD;
-    glm::mat4 manipulatedWorld = node->worldTransform;
+    const glm::mat4 pivotWorld = node->worldTransform * glm::translate(glm::mat4(1.0f), localPivot);
+    glm::mat4 manipulatedWorld = pivotWorld;
     drawList->PushClipRect(clipPosition, clipEnd, true);
     const bool manipulated = ImGuizmo::Manipulate(glm::value_ptr(view),
         glm::value_ptr(projection), nativeOperation, mode, glm::value_ptr(manipulatedWorld));
@@ -117,15 +119,17 @@ bool TransformGizmo::draw(Node* node, const glm::mat4& view, const glm::mat4& pr
     ImGuizmo::Enable(true);
     ImGuizmo::PopID();
 
-    if (!manipulated || manipulatedWorld == node->worldTransform) {
+    if (!manipulated || manipulatedWorld == pivotWorld) {
         return false;
     }
 
+    // Back from the pivot-centered matrix to the node's own world transform.
+    const glm::mat4 newWorld = manipulatedWorld * glm::translate(glm::mat4(1.0f), -localPivot);
     // Keep the complete affine matrix, including any imported shear. Rebuilding
     // from decomposed TRS values would silently discard information.
     const glm::mat4 localTransform = hasParent
-        ? glm::mat4(glm::inverse(glm::dmat4(parentWorld)) * glm::dmat4(manipulatedWorld))
-        : manipulatedWorld;
+        ? glm::mat4(glm::inverse(glm::dmat4(parentWorld)) * glm::dmat4(newWorld))
+        : newWorld;
     if (!isFinite(localTransform)) {
         if (insideContent && !popupOpen) {
             ImGui::SetTooltip("Transform could not be represented as a finite local matrix.");

@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <optional>
 #include <unordered_map>
+#include "scene_picking.h"
 #include <vector>
 
 
@@ -70,6 +71,7 @@ struct EditorState {
     std::vector<FileEntry> files;
     std::string selectedFile;
     std::string pendingSelection;
+    bool pickPressValid = false;
     std::weak_ptr<Node> selectedNode;
     Editor::TransformGizmo transformGizmo;
     std::optional<StatsSnapshot> statsSnapshot;
@@ -380,6 +382,102 @@ void drawBackground(VulkanEngine& engine)
     }
     ImGui::End();
 }
+// Selects the mesh node under the mouse, or clears the selection when the ray hits nothing.
+void pickNodeAtMouse(VulkanEngine& engine, const glm::mat4& view, const ImGuiViewport& viewport)
+{
+    const GpuScene* scene = engine.pickableScene();
+    if (!scene) return;
+    const ImVec2 mouse = ImGui::GetMousePos();
+    const Editor::Ray ray = Editor::viewportRay({ mouse.x, mouse.y }, { viewport.Pos.x, viewport.Pos.y },
+        { viewport.Size.x, viewport.Size.y }, view, engine.sceneData.proj);
+    const Node* hit = Editor::pickNode(*scene, ray);
+    if (!hit) {
+        state.selectedNode.reset();
+        return;
+    }
+    for (const auto& [path, loaded] : engine.loadedScenes) {
+        for (const auto& [name, node] : loaded->nodes) {
+            if (node.get() == hit) {
+                state.selectedFile = path;
+                state.selectedNode = node;
+                return;
+            }
+        }
+    }
+}
+
+// Outlines the node's oriented box on the ImGui background list, below panes and above the rendered scene.
+void drawSelectionOutline(const Node& node, const Editor::LocalBox& box, const glm::mat4& view,
+    const glm::mat4& projection, const ImGuiViewport& viewport, ImVec2 clipPosition, ImVec2 clipSize)
+{
+    const glm::mat4 toClip = projection * view * node.worldTransform;
+    ImVec2 points[8];
+    bool visible[8];
+    for (int i = 0; i < 8; i++) {
+        const glm::vec3 corner = box.center + box.halfExtents
+            * glm::vec3((i & 1) ? 1.f : -1.f, (i & 2) ? 1.f : -1.f, (i & 4) ? 1.f : -1.f);
+        const glm::vec4 clip = toClip * glm::vec4(corner, 1.f);
+        visible[i] = clip.w > 1e-4f;
+        points[i] = ImVec2(viewport.Pos.x + (clip.x / clip.w * 0.5f + 0.5f) * viewport.Size.x,
+            viewport.Pos.y + (clip.y / clip.w * 0.5f + 0.5f) * viewport.Size.y);
+    }
+    ImDrawList* drawList = ImGui::GetBackgroundDrawList(const_cast<ImGuiViewport*>(&viewport));
+    drawList->PushClipRect(clipPosition, ImVec2(clipPosition.x + clipSize.x, clipPosition.y + clipSize.y), true);
+    for (int i = 0; i < 8; i++) {
+        for (int bit : { 1, 2, 4 }) {
+            // Edges with a corner behind the camera are skipped rather than clipped.
+            if ((i & bit) || !visible[i] || !visible[i | bit]) continue;
+            drawList->AddLine(points[i], points[i | bit], IM_COL32(255, 170, 40, 255), 1.5f);
+        }
+    }
+    drawList->PopClipRect();
+}
+
+// W/E/R pick translate/rotate/scale and Q toggles local axes. Ignored while typing, while an item is active, during a
+// gizmo drag, with modifiers held, or while the right mouse button is down (WASD flies the camera then).
+void handleGizmoShortcuts()
+{
+    const ImGuiIO& io = ImGui::GetIO();
+    if (io.WantTextInput || ImGui::IsAnyItemActive() || state.transformGizmo.isUsing()
+        || io.KeyCtrl || io.KeyAlt || io.KeySuper || ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+        return;
+    }
+    auto& gizmo = state.transformGizmo;
+    if (ImGui::IsKeyPressed(ImGuiKey_W, false)) gizmo.operation = Editor::TransformOperation::Translate;
+    if (ImGui::IsKeyPressed(ImGuiKey_E, false)) gizmo.operation = Editor::TransformOperation::Rotate;
+    if (ImGui::IsKeyPressed(ImGuiKey_R, false)) gizmo.operation = Editor::TransformOperation::Scale;
+    if (ImGui::IsKeyPressed(ImGuiKey_Q, false)) gizmo.localSpace = !gizmo.localSpace;
+}
+
+// Mode buttons in the viewport's top-left corner.
+void drawGizmoToolbar(ImVec2 clipPosition)
+{
+    constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove
+        | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing
+        | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDocking;
+    ImGui::SetNextWindowPos(ImVec2(clipPosition.x + 12.f, clipPosition.y + 12.f));
+    ImGui::SetNextWindowBgAlpha(0.6f);
+    if (ImGui::Begin("##GizmoToolbar", nullptr, flags)) {
+        auto& gizmo = state.transformGizmo;
+        const auto modeButton = [&](const char* label, Editor::TransformOperation operation) {
+            const bool active = gizmo.operation == operation;
+            if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+            if (ImGui::Button(label)) gizmo.operation = operation;
+            if (active) ImGui::PopStyleColor();
+            ImGui::SameLine();
+        };
+        modeButton("Move (W)", Editor::TransformOperation::Translate);
+        modeButton("Rotate (E)", Editor::TransformOperation::Rotate);
+        modeButton("Scale (R)", Editor::TransformOperation::Scale);
+        ImGui::BeginDisabled(gizmo.operation == Editor::TransformOperation::Scale);
+        ImGui::Checkbox("Local (Q)", &gizmo.localSpace);
+        ImGui::EndDisabled();
+        if (gizmo.operation == Editor::TransformOperation::Scale && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("Scaling always uses local axes.");
+    }
+    ImGui::End();
+}
+
 } // namespace
 
 void Editor::handleUi(VulkanEngine* engine, Camera& camera)
@@ -467,17 +565,43 @@ void Editor::handleUi(VulkanEngine* engine, Camera& camera)
     const ImGuiDockNode* center = ImGui::DockBuilderGetCentralNode(dockspaceId);
     const ImVec2 clipPosition = center ? center->Pos : viewport->WorkPos;
     const ImVec2 clipSize = center ? center->Size : viewport->WorkSize;
+    handleGizmoShortcuts();
+    drawGizmoToolbar(clipPosition);
+    // Pick on a left click that neither started nor ended on UI or a gizmo, and did not drag.
+    const ImGuiIO& io = ImGui::GetIO();
+    const ImVec2 clipEnd(clipPosition.x + clipSize.x, clipPosition.y + clipSize.y);
+    const bool pointerFree = ImGui::IsMouseHoveringRect(clipPosition, clipEnd, false)
+        && !io.WantCaptureMouse && !Editor::capturesPointer();
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        state.pickPressValid = pointerFree;
+    }
+    if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && state.pickPressValid) {
+        state.pickPressValid = false;
+        const ImVec2 drag = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0.f);
+        if (pointerFree && drag.x * drag.x + drag.y * drag.y < 9.f) {
+            pickNodeAtMouse(*engine, camera.getViewMatrix(), *viewport);
+        }
+    }
+
     const auto selected = state.selectedNode.lock();
-    const glm::vec3 pivot = selected ? glm::vec3(selected->worldTransform[3]) : glm::vec3(0.f);
+    const auto selectedBox = selected ? Editor::nodeLocalBox(*selected) : std::nullopt;
+    // Handles and the orientation pivot sit at the center of the object's box, not at its node origin.
+    const glm::vec3 localPivot = selectedBox ? selectedBox->center : glm::vec3(0.f);
+    const glm::vec3 pivot = selected ? glm::vec3(selected->worldTransform * glm::vec4(localPivot, 1.f)) : glm::vec3(0.f);
     Editor::drawOrientationWidget(camera, clipPosition, clipSize, pivot,
         !state.transformGizmo.isUsing());
+
+    if (selected && selectedBox) {
+        drawSelectionOutline(*selected, *selectedBox, camera.getViewMatrix(), engine->sceneData.proj, *viewport,
+            clipPosition, clipSize);
+    }
 
     // Undo Vulkan's Y flip and reversed depth for ImGuizmo's screen convention.
     glm::mat4 gizmoProjection = engine->sceneData.proj;
     gizmoProjection[1][1] *= -1.f;
     for (int column = 0; column < 4; ++column)
         gizmoProjection[column][2] = gizmoProjection[column][3] - gizmoProjection[column][2];
-    if (state.transformGizmo.draw(selected.get(), camera.getViewMatrix(), gizmoProjection,
+    if (state.transformGizmo.draw(selected.get(), localPivot, camera.getViewMatrix(), gizmoProjection,
             viewport->Pos, viewport->Size, clipPosition, clipSize,
             !Editor::orientationWidgetCapturesMouse()))
         engine->markTransformsDirty(*selected);
