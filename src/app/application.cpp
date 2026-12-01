@@ -61,9 +61,11 @@ void Application::run() {
             const bool mouse = e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN ||
                 e.type == SDL_MOUSEBUTTONUP || e.type == SDL_MOUSEWHEEL;
             const bool looking = e.type != SDL_MOUSEMOTION || (e.motion.state & SDL_BUTTON_RMASK) != 0;
+            // Movement keys fly the camera only while the right mouse button is held; W/E/R are editor shortcuts otherwise.
+            const bool flying = e.type != SDL_KEYDOWN || (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_RMASK) != 0;
             const bool gizmoCapture = Editor::capturesPointer();
             // Always deliver key releases, even when a widget takes keyboard focus.
-            if (e.type == SDL_KEYUP || (!gizmoCapture && (!keyboard || !io.WantCaptureKeyboard) &&
+            if (e.type == SDL_KEYUP || (!gizmoCapture && flying && (!keyboard || !io.WantCaptureKeyboard) &&
                 (!mouse || (!io.WantCaptureMouse && looking)))) {
                 mainCamera.processSDLEvent(e);
             }

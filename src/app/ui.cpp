@@ -433,6 +433,51 @@ void drawSelectionOutline(const Node& node, const Editor::LocalBox& box, const g
     drawList->PopClipRect();
 }
 
+// W/E/R pick translate/rotate/scale and Q toggles local axes. Ignored while typing, while an item is active, during a
+// gizmo drag, with modifiers held, or while the right mouse button is down (WASD flies the camera then).
+void handleGizmoShortcuts()
+{
+    const ImGuiIO& io = ImGui::GetIO();
+    if (io.WantTextInput || ImGui::IsAnyItemActive() || state.transformGizmo.isUsing()
+        || io.KeyCtrl || io.KeyAlt || io.KeySuper || ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+        return;
+    }
+    auto& gizmo = state.transformGizmo;
+    if (ImGui::IsKeyPressed(ImGuiKey_W, false)) gizmo.operation = Editor::TransformOperation::Translate;
+    if (ImGui::IsKeyPressed(ImGuiKey_E, false)) gizmo.operation = Editor::TransformOperation::Rotate;
+    if (ImGui::IsKeyPressed(ImGuiKey_R, false)) gizmo.operation = Editor::TransformOperation::Scale;
+    if (ImGui::IsKeyPressed(ImGuiKey_Q, false)) gizmo.localSpace = !gizmo.localSpace;
+}
+
+// Mode buttons in the viewport's top-left corner.
+void drawGizmoToolbar(ImVec2 clipPosition)
+{
+    constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove
+        | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing
+        | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDocking;
+    ImGui::SetNextWindowPos(ImVec2(clipPosition.x + 12.f, clipPosition.y + 12.f));
+    ImGui::SetNextWindowBgAlpha(0.6f);
+    if (ImGui::Begin("##GizmoToolbar", nullptr, flags)) {
+        auto& gizmo = state.transformGizmo;
+        const auto modeButton = [&](const char* label, Editor::TransformOperation operation) {
+            const bool active = gizmo.operation == operation;
+            if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+            if (ImGui::Button(label)) gizmo.operation = operation;
+            if (active) ImGui::PopStyleColor();
+            ImGui::SameLine();
+        };
+        modeButton("Move (W)", Editor::TransformOperation::Translate);
+        modeButton("Rotate (E)", Editor::TransformOperation::Rotate);
+        modeButton("Scale (R)", Editor::TransformOperation::Scale);
+        ImGui::BeginDisabled(gizmo.operation == Editor::TransformOperation::Scale);
+        ImGui::Checkbox("Local (Q)", &gizmo.localSpace);
+        ImGui::EndDisabled();
+        if (gizmo.operation == Editor::TransformOperation::Scale && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("Scaling always uses local axes.");
+    }
+    ImGui::End();
+}
+
 } // namespace
 
 void Editor::handleUi(VulkanEngine* engine, Camera& camera)
@@ -520,6 +565,8 @@ void Editor::handleUi(VulkanEngine* engine, Camera& camera)
     const ImGuiDockNode* center = ImGui::DockBuilderGetCentralNode(dockspaceId);
     const ImVec2 clipPosition = center ? center->Pos : viewport->WorkPos;
     const ImVec2 clipSize = center ? center->Size : viewport->WorkSize;
+    handleGizmoShortcuts();
+    drawGizmoToolbar(clipPosition);
     // Pick on a left click that neither started nor ended on UI or a gizmo, and did not drag.
     const ImGuiIO& io = ImGui::GetIO();
     const ImVec2 clipEnd(clipPosition.x + clipSize.x, clipPosition.y + clipSize.y);
