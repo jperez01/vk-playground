@@ -592,6 +592,11 @@ void VulkanEngine::draw()
 	}
 	VkCommandBuffer cmd = beginCommandBuffer();
 	assetStreamer.recordUploads(cmd);
+	// The table is rebuilt before this frame records against it, so a scene replaced this frame is never drawn stale.
+	if (gpuSceneVersion != sceneStructureVersion) {
+		rebuildGpuScene(cmd);
+	}
+	syncGpuSceneSlot(getCurrentFrameSlot());
 
 	recordBackgroundPass(cmd);
 	recordGeometryPass(cmd);
@@ -602,20 +607,22 @@ void VulkanEngine::draw()
 	submitAndPresent(cmd, swapchainImageIndex);
 }
 
-// Waits for the GPU (nothing in flight, so old buffers can be dropped and descriptors rewritten in every slot),
-// then rebuilds the GPU scene and everything bound to it. Runs only when the scene structure changes.
-void VulkanEngine::rebuildGpuScene()
+// Rebuilds the GPU scene table and records its upload into `cmd`. Frames in flight keep the old buffers, so nothing
+// waits; each slot rebinds on its own turn (syncGpuSceneSlot). Runs only when the scene structure changes.
+void VulkanEngine::rebuildGpuScene(VkCommandBuffer cmd)
 {
-    VK_CHECK(vkDeviceWaitIdle(device));
-
-    gpuScene.rebuild(loadedScenes, uploadContext);
-    gpuCuller.resize(gpuScene);
+    gpuScene.rebuild(loadedScenes, cmd);
     gpuProfiler.discardCullSamples();
-    for (auto& frame : frames) {
-        vkutil::writeBuffer(device, frame.globalDescriptor, GLOBAL_BINDING_OBJECTS,
-            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, gpuScene.objectBuffer());
-    }
     gpuSceneVersion = sceneStructureVersion;
+}
+
+void VulkanEngine::syncGpuSceneSlot(uint32_t slot)
+{
+    if (slotSceneVersion[slot] == gpuSceneVersion) return;
+    gpuCuller.resizeSlot(slot, gpuScene);
+    vkutil::writeBuffer(device, frames[slot].globalDescriptor, GLOBAL_BINDING_OBJECTS,
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, gpuScene.objectBuffer());
+    slotSceneVersion[slot] = gpuSceneVersion;
 }
 
 void VulkanEngine::markTransformsDirty(const Node& node)
@@ -798,10 +805,6 @@ void VulkanEngine::updateScene(const glm::mat4& viewMatrix)
 		sceneData.frustumPlanes[i] = glm::vec4(frustumPlanes[i].inwardNormal, frustumPlanes[i].offset);
 	}
 
-    // The table is rebuilt before any frame records against it, so a scene replaced this frame is never drawn stale.
-    if (gpuSceneVersion != sceneStructureVersion) {
-        rebuildGpuScene();
-    }
 }
 
 FrameData& VulkanEngine::getCurrentFrame()

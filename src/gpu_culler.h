@@ -31,9 +31,9 @@ public:
     void init(VkDevice device, VmaAllocator allocator, DescriptorAllocator& descriptorAllocator,
         const std::array<VkBuffer, FRAME_OVERLAP>& sceneUniforms);
 
-    // Recreates every slot's scene-sized buffers for `scene` and rewrites all nine descriptor bindings.
-    // Call after GpuScene::rebuild with the GPU idle: nothing is in flight, so the old buffers can be dropped.
-    void resize(const GpuScene& scene);
+    // Recreates `slot`'s scene-sized buffers for `scene` and rewrites all nine descriptor bindings of its set.
+    // Call after GpuScene::rebuild, once the slot's previous submission has finished (beginFrame waited).
+    void resizeSlot(uint32_t slot, const GpuScene& scene);
 
     // Builds this frame's transparent work for `slot`: object ids far to near (squared distance from cameraPos to the
     // world-space origin) in the slot's host-written work buffer, plus the draw runs over that order. Opaque work is

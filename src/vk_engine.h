@@ -268,8 +268,9 @@ private:
     void applyPendingTextureWrites(uint32_t slot);
 
     uint64_t gpuSceneVersion { 0 }; // sceneStructureVersion the GPU scene was built for
-    // Bumped whenever a scene is loaded or replaced; updateScene rebuilds the GPU scene on a mismatch.
-    // Starts at 1 so the first updateScene builds it (gpuSceneVersion starts at 0).
+    std::array<uint64_t, FRAME_OVERLAP> slotSceneVersion {}; // gpuSceneVersion each slot's descriptors were written for
+    // Bumped whenever a scene is loaded or replaced; draw() rebuilds the GPU scene on a mismatch.
+    // Starts at 1 so the first frame builds it (gpuSceneVersion starts at 0).
     uint64_t sceneStructureVersion { 1 };
 
     // Persistent object table and buffers, shared by the CPU and GPU draw paths.
@@ -279,8 +280,10 @@ private:
 
     CpuDrawList cpuDrawList;
 
-    // Waits for the GPU, then rebuilds the GpuScene and everything bound to it (cull buffers, object descriptors).
-    void rebuildGpuScene();
+    // Rebuilds the GpuScene and records its upload; frames in flight keep the old buffers and each slot rebinds on its turn.
+    void rebuildGpuScene(VkCommandBuffer cmd);
+    // Rebinds `slot`'s object and cull descriptors to the current GpuScene buffers if they are stale. The slot must be idle.
+    void syncGpuSceneSlot(uint32_t slot);
     // Collects last stats, prepares and records the cull dispatch for the current slot; returns the CPU time spent.
     std::chrono::steady_clock::duration recordGpuCulling(VkCommandBuffer cmd);
     void writeSceneData();

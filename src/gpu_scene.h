@@ -1,6 +1,6 @@
 // GpuScene: the persistent GPU-side view of the loaded scenes. One GpuSceneObject per (MeshNode, surface),
 // a device-local object table plus cull inputs, opaque draw runs, and per-slot staging for transform updates.
-// Rebuilt only when the scene structure changes; the caller owns the GPU wait-idle around rebuild().
+// Rebuilt only when the scene structure changes; the GPU is never waited on.
 
 #pragma once
 
@@ -69,9 +69,10 @@ public:
 
     void init(VmaAllocator allocator);
 
-    // Rebuilds the table, runs and persistent buffers from `scenes`. Nothing may be in flight: the old buffers are
-    // dropped and the caller rewrites every descriptor that names them (GpuCuller::resize, object binding).
-    void rebuild(const SceneMap& scenes, UploadContext& upload);
+    // Rebuilds the table, runs and persistent buffers from `scenes`, recording the uploads into `cmd`. Frames already
+    // in flight keep the old buffers (released through the deletion queue); every frame slot must rebind
+    // objectBuffer()/cullDataBuffer()/opaqueWorkBuffer() (GpuCuller::resizeSlot, object binding) before it next records.
+    void rebuild(const SceneMap& scenes, VkCommandBuffer cmd);
 
     // Marks every object of `node` and its descendants for re-upload of world/normal matrices.
     void markTransformsDirty(const Node& node);
@@ -106,7 +107,7 @@ private:
     void collectObjects(const SceneMap& scenes);
     // Splits ids into opaque (draw-state order) and transparent, fills opaqueRuns_, returns the opaque work items.
     std::vector<GPUCullWorkItem> buildOpaqueWork();
-    void uploadPersistentBuffers(UploadContext& upload, std::span<const GPUCullWorkItem> opaqueWork);
+    void uploadPersistentBuffers(VkCommandBuffer cmd, std::span<const GPUCullWorkItem> opaqueWork);
 
     VmaAllocator allocator_ { VK_NULL_HANDLE };
 
