@@ -26,8 +26,11 @@ struct DdsInfo {
     std::vector<DdsMip> mips; // mips[0] is the full-resolution level
 };
 
-// Returns nothing for unsupported layouts (non-BC pixel formats, cube maps, volumes, arrays) or truncated files.
-std::optional<DdsInfo> parseDds(const unsigned char* bytes, size_t size);
+// Largest header: magic (4) + DDS_HEADER (124) + DDS_HEADER_DXT10 (20).
+constexpr size_t DDS_MAX_HEADER_SIZE = 148;
+// `header` holds the first min(fileSize, DDS_MAX_HEADER_SIZE) bytes of the file. Mip offsets are from the file start;
+// returns nothing for unsupported layouts or when the mip chain does not fit in fileSize.
+std::optional<DdsInfo> parseDds(const unsigned char* header, size_t headerSize, size_t fileSize);
 
 // Color data is sampled as sRGB; BC4/BC5 have no sRGB variant and ignore `srgb`.
 VkFormat ddsVkFormat(DdsBlockFormat format, bool srgb);

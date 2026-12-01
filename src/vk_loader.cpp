@@ -480,164 +480,109 @@ std::optional<std::shared_ptr<LoadedScene>> loadGltf(VulkanEngine* engine, std::
     return scene;
 }
 
-std::optional<std::shared_ptr<LoadedScene>> loadModel(VulkanEngine* engine, const std::string& filePath)
+std::optional<SceneImport> importModel(const std::string& filePath)
 {
     Model model(filePath);
-    if (!model.loaded) return {};
+    if (!model.loaded) return std::nullopt;
 
-    auto scene = std::make_shared<LoadedScene>();
-    scene->owner = engine;
+    SceneImport import;
 
-    // Textures are uploaded in chunks so staging memory stays bounded for scenes with gigabytes of textures.
-    constexpr size_t uploadChunkBytes = size_t(256) << 20;
-    std::optional<UploadBatch> batch;
-    batch.emplace(engine->uploadContext);
-    size_t pendingBytes = 0;
-
-    for (auto& [path, textureInfo] : model.alreadyLoadedImages) {
-        const bool srgb = textureInfo.type == "texture_diffuse";
-        size_t uploadedBytes = 0;
-        if (textureInfo.dds) {
-            const DdsInfo& dds = *textureInfo.dds;
-            std::vector<UploadBatch::MipRegion> regions;
-            regions.reserve(dds.mips.size());
-            for (const DdsMip& mip : dds.mips) {
-                regions.push_back({ mip.offset, mip.width, mip.height });
-            }
-            uploadedBytes = dds.mips.back().offset + dds.mips.back().size;
-            scene->images[path] = batch->uploadImageMips(textureInfo.data, uploadedBytes, ddsVkFormat(dds.format, srgb),
-                VK_IMAGE_USAGE_SAMPLED_BIT, regions);
-        } else {
-            VkExtent3D extent = { (uint32_t)textureInfo.width, (uint32_t)textureInfo.height, 1 };
-            VkFormat format = srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
-            bool mipmapped = extent.width > 2 && extent.height > 2;
-            uploadedBytes = size_t(extent.width) * extent.height * 4;
-            scene->images[path] = batch->uploadImage(textureInfo.data, extent, format, VK_IMAGE_USAGE_SAMPLED_BIT, mipmapped);
-        }
-
-        stbi_image_free(textureInfo.data);
-        textureInfo.data = nullptr;
-
-        pendingBytes += uploadedBytes;
-        if (pendingBytes >= uploadChunkBytes) {
-            batch->submitAndWait();
-            batch.emplace(engine->uploadContext);
-            pendingBytes = 0;
-        }
+    // Merge every mesh into one shared vertex/index buffer.
+    size_t totalVertices = 0, totalIndices = 0;
+    for (const Mesh& mesh : model.meshes) {
+        totalVertices += mesh.vertices.size();
+        totalIndices += mesh.indices.size();
     }
+    import.vertices.reserve(totalVertices);
+    import.indices.reserve(totalIndices);
 
-    size_t materialCount = std::max<size_t>(model.materialInfo.size(), 1);
-    scene->materialDataBuffer = vkutil::createBuffer(engine->allocator, sizeof(GPUGLTFMaterial) * materialCount,
-        VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vkutil::HOST_WRITE_MAPPED);
-
-    VkBufferDeviceAddressInfo deviceAddressInfo{ .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = scene->materialDataBuffer.buffer };
-    VkDeviceAddress materialBufferAddress = vkGetBufferDeviceAddress(engine->device, &deviceAddressInfo);
-    GPUGLTFMaterial* sceneMaterialConstants = (GPUGLTFMaterial*)scene->materialDataBuffer.info.pMappedData;
-
-    std::vector<std::shared_ptr<GLTFMaterial>> materials;
-    for (size_t i = 0; i < materialCount; i++) {
-        VkImageView colorView = engine->whiteImage.imageView;
-        VkImageView metalRoughView = engine->whiteImage.imageView;
-        VkImageView normalView = VK_NULL_HANDLE;
-        bool hasColor = false, hasMetalRough = false;
-        if (i < model.materialInfo.size()) {
-            const MaterialInfo& info = model.materialInfo[i];
-            for (size_t t = 0; t < info.texturePaths.size(); t++) {
-                auto foundImage = scene->images.find(info.texturePaths[t]);
-                if (foundImage == scene->images.end()) continue;
-                const std::string& type = info.textureFileTypes[t];
-                VkImageView view = foundImage->second.imageView;
-                if (type == "texture_diffuse" && !hasColor) {
-                    colorView = view;
-                    hasColor = true;
-                } else if (type == "texture_specular" && !hasMetalRough) {
-                    metalRoughView = view;
-                    hasMetalRough = true;
-                } else if (type == "texture_normal" && normalView == VK_NULL_HANDLE) {
-                    normalView = view;
-                }
-            }
-        }
-
-        GPUGLTFMaterial constants{};
-        constants.colorFactors = glm::vec4(1.f);
-        // Without an occlusion/roughness/metalness map: fully rough dielectric. With one, the map drives both.
-        constants.metal_rough_factors = hasMetalRough ? glm::vec4(1.f, 1.f, 0.f, 0.f) : glm::vec4(0.f, 0.8f, 0.f, 0.f);
-        constants.colorTexID = engine->addGlobalTexture(colorView, engine->defaultSamplerLinear);
-        constants.metalRoughTexID = engine->addGlobalTexture(metalRoughView, engine->defaultSamplerLinear);
-        constants.normalTexID = normalView != VK_NULL_HANDLE ? engine->addGlobalTexture(normalView, engine->defaultSamplerLinear) : -1;
-        constants.flags = hasColor ? MATERIAL_FLAG_PBR_TEXTURES : 0;
-        sceneMaterialConstants[i] = constants;
-
-        auto newMat = std::make_shared<GLTFMaterial>();
-        newMat->data.passType = MaterialPass::MainColor;
-        newMat->data.pipeline = &engine->meshPipelines.opaquePipeline;
-        newMat->data.materialBuffer = materialBufferAddress + i * sizeof(GPUGLTFMaterial);
-
-        materials.push_back(newMat);
-        scene->materials["material" + std::to_string(i)] = newMat;
-    }
-    VK_CHECK(vmaFlushAllocation(engine->allocator, scene->materialDataBuffer.allocation, 0, VK_WHOLE_SIZE));
-
-    std::vector<uint32_t> indices;
-    std::vector<Vertex> vertices;
-    std::vector<std::shared_ptr<MeshAsset>> meshAssets;
+    const size_t materialCount = std::max<size_t>(model.materialInfo.size(), 1);
 
     for (size_t i = 0; i < model.meshes.size(); i++) {
         Mesh& mesh = model.meshes[i];
-        auto meshAsset = std::make_shared<MeshAsset>();
-        meshAsset->name = mesh.name.empty() ? "mesh" + std::to_string(i) : mesh.name;
+        MeshImport meshImport;
+        meshImport.name = mesh.name.empty() ? "mesh" + std::to_string(i) : mesh.name;
 
-        GeoSurface surface;
-        surface.startIndex = (uint32_t)indices.size();
+        SurfaceImport surface {};
+        surface.startIndex = (uint32_t)import.indices.size();
         surface.count = (uint32_t)mesh.indices.size();
-        surface.material = materials[std::min<size_t>(mesh.materialIndex, materials.size() - 1)];
+        surface.material = (uint32_t)std::min<size_t>(mesh.materialIndex, materialCount - 1);
 
-        size_t initialVertex = vertices.size();
-        indices.reserve(indices.size() + mesh.indices.size());
+        const uint32_t initialVertex = (uint32_t)import.vertices.size();
         for (uint32_t idx : mesh.indices) {
-            indices.push_back(idx + (uint32_t)initialVertex);
+            import.indices.push_back(idx + initialVertex);
         }
-        vertices.insert(vertices.end(), mesh.vertices.begin(), mesh.vertices.end());
+        import.vertices.insert(import.vertices.end(), mesh.vertices.begin(), mesh.vertices.end());
 
         if (!mesh.vertices.empty()) {
-            glm::vec3 minpos = vertices[initialVertex].position;
-            glm::vec3 maxpos = minpos;
-            for (size_t v = initialVertex; v < vertices.size(); v++) {
-                minpos = glm::min(minpos, vertices[v].position);
-                maxpos = glm::max(maxpos, vertices[v].position);
-            }
-            surface.bounds.origin = (maxpos + minpos) / 2.f;
-            surface.bounds.extents = (maxpos - minpos) / 2.f;
+            surface.bounds.origin = (mesh.boundsMax + mesh.boundsMin) / 2.f;
+            surface.bounds.extents = (mesh.boundsMax - mesh.boundsMin) / 2.f;
             surface.bounds.sphereRadius = glm::length(surface.bounds.extents);
         } else {
             surface.bounds = Bounds { glm::vec3(0.f), 0.f, glm::vec3(0.f) };
         }
 
-        meshAsset->surfaces.push_back(surface);
-        meshAssets.push_back(meshAsset);
-        scene->meshes[meshAsset->name + "_" + std::to_string(i)] = meshAsset;
+        meshImport.surfaces.push_back(surface);
+        import.meshes.push_back(std::move(meshImport));
+
+        // The per-mesh copies are no longer needed.
+        mesh.vertices = {};
+        mesh.indices = {};
     }
 
-    if (!vertices.empty()) {
-        auto shared = std::make_shared<GPUMeshBuffers>(batch->uploadMesh(indices, vertices));
-        for (auto& meshAsset : meshAssets) {
-            meshAsset->meshBuffers = shared;
+    // Only textures a material binds are requested; each once.
+    std::unordered_map<uint32_t, int> requestIndexByTexture;
+    auto bindTexture = [&](uint32_t textureIndex, TextureRole role) {
+        auto found = requestIndexByTexture.find(textureIndex);
+        if (found != requestIndexByTexture.end()) return found->second;
+        TextureRef& ref = model.textures[textureIndex];
+        TextureRequest request;
+        request.key = ref.path;
+        if (ref.encoded.empty() && ref.rgba.empty()) {
+            request.filePath = ref.path;
+        }
+        request.encoded = std::move(ref.encoded);
+        request.rgba = std::move(ref.rgba);
+        request.rgbaWidth = ref.width;
+        request.rgbaHeight = ref.height;
+        request.role = role;
+        request.srgb = role == TextureRole::Color;
+        const int requestIndex = (int)import.textures.size();
+        import.textures.push_back(std::move(request));
+        requestIndexByTexture.emplace(textureIndex, requestIndex);
+        return requestIndex;
+    };
+
+    import.materials.resize(materialCount);
+    for (size_t i = 0; i < model.materialInfo.size(); i++) {
+        const MaterialInfo& info = model.materialInfo[i];
+        MaterialImport& material = import.materials[i];
+        for (size_t t = 0; t < info.textureIndices.size(); t++) {
+            const std::string& type = info.textureFileTypes[t];
+            const uint32_t textureIndex = info.textureIndices[t];
+            if (type == "texture_diffuse" && material.colorTexture < 0) {
+                material.colorTexture = bindTexture(textureIndex, TextureRole::Color);
+            } else if (type == "texture_specular" && material.metalRoughTexture < 0) {
+                material.metalRoughTexture = bindTexture(textureIndex, TextureRole::MetalRough);
+            } else if (type == "texture_normal" && material.normalTexture < 0) {
+                material.normalTexture = bindTexture(textureIndex, TextureRole::Normal);
+            }
         }
     }
-
-    // One node per placement in the model's node hierarchy; instances of a mesh share its MeshAsset.
-    for (size_t i = 0; i < model.instances.size(); i++) {
-        const MeshInstance& instance = model.instances[i];
-        if (instance.meshIndex >= meshAssets.size()) continue;
-        auto node = std::make_shared<MeshNode>();
-        node->mesh = meshAssets[instance.meshIndex];
-        node->localTransform = instance.worldTransform;
-        node->worldTransform = instance.worldTransform;
-        scene->nodes["node" + std::to_string(i)] = node;
-        scene->topNodes.push_back(node);
+    for (MaterialImport& material : import.materials) {
+        GPUGLTFMaterial& constants = material.constants;
+        constants = {};
+        constants.colorFactors = glm::vec4(1.f);
+        // Without an occlusion/roughness/metalness map: fully rough dielectric. With one, the map drives both.
+        constants.metal_rough_factors = material.metalRoughTexture >= 0 ? glm::vec4(1.f, 1.f, 0.f, 0.f) : glm::vec4(0.f, 0.8f, 0.f, 0.f);
+        constants.normalTexID = -1;
+        constants.flags = material.colorTexture >= 0 ? MATERIAL_FLAG_PBR_TEXTURES : 0;
     }
 
-    batch->submitAndWait();
-    return scene;
+    for (const MeshInstance& instance : model.instances) {
+        if (instance.meshIndex >= import.meshes.size()) continue;
+        import.instances.push_back({ instance.meshIndex, instance.worldTransform });
+    }
+
+    return import;
 }

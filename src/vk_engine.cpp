@@ -86,6 +86,8 @@ void VulkanEngine::init()
 
 	initPipelines();
 
+	assetStreamer.init(this);
+
     initImGui();
 
 }
@@ -100,6 +102,15 @@ void VulkanEngine::initDefaultData() {
 
 	uint32_t grey = glm::packUnorm4x8(glm::vec4(0.66f, 0.66f, 0.66f, 1));
 	greyImage = batch.uploadImage((void*)&grey, VkExtent3D{ 1, 1, 1 }, VK_FORMAT_R8G8B8A8_UNORM,
+		VK_IMAGE_USAGE_SAMPLED_BIT, false);
+
+	uint32_t flatNormal = glm::packUnorm4x8(glm::vec4(0.5f, 0.5f, 1.f, 1.f));
+	flatNormalImage = batch.uploadImage((void*)&flatNormal, VkExtent3D{ 1, 1, 1 }, VK_FORMAT_R8G8B8A8_UNORM,
+		VK_IMAGE_USAGE_SAMPLED_BIT, false);
+
+	// occlusion 1, roughness 1, metal 0
+	uint32_t neutralOrm = glm::packUnorm4x8(glm::vec4(1.f, 1.f, 0.f, 1.f));
+	neutralOrmImage = batch.uploadImage((void*)&neutralOrm, VkExtent3D{ 1, 1, 1 }, VK_FORMAT_R8G8B8A8_UNORM,
 		VK_IMAGE_USAGE_SAMPLED_BIT, false);
 
 	uint32_t black = glm::packUnorm4x8(glm::vec4(0, 0, 0, 0));
@@ -138,6 +149,7 @@ void VulkanEngine::initDefaultData() {
 void VulkanEngine::cleanup()
 {
     // make sure the gpu has stopped doing its things
+    assetStreamer.shutdown();
     vkDeviceWaitIdle(device);
 
 	meshPipelines.clearResources(device);
@@ -150,6 +162,8 @@ void VulkanEngine::cleanup()
 	whiteImage = {};
 	blackImage = {};
 	greyImage = {};
+	flatNormalImage = {};
+	neutralOrmImage = {};
 	errorCheckerboardImage = {};
     loadedScenes.clear();
     gpuScene.release();
@@ -277,6 +291,8 @@ bool VulkanEngine::beginFrame(uint32_t& swapchainImageIndex)
 	uint64_t completedValue = 0;
 	VK_CHECK(vkGetSemaphoreCounterValue(device, timelineSemaphore, &completedValue));
 	deletionQueue.collect(device, allocator, completedValue);
+	applyPendingTextureWrites(slot);
+	assetStreamer.retire(completedValue);
 
 	VkResult e = vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, getCurrentFrame().swapchainSemaphore, nullptr, &swapchainImageIndex);
 	if (e == VK_ERROR_OUT_OF_DATE_KHR) {
@@ -575,6 +591,7 @@ void VulkanEngine::draw()
 		return;
 	}
 	VkCommandBuffer cmd = beginCommandBuffer();
+	assetStreamer.recordUploads(cmd);
 
 	recordBackgroundPass(cmd);
 	recordGeometryPass(cmd);
@@ -759,6 +776,7 @@ void VulkanEngine::run(Camera& camera)
     sceneData.proj = glm::perspective(glm::radians(70.f),
         static_cast<float>(drawExtent.width) / static_cast<float>(drawExtent.height), 10000.f, 0.1f);
     sceneData.proj[1][1] *= -1;
+	assetStreamer.update();
 	handleImGui(camera);
 
 	updateScene(camera.getViewMatrix());
@@ -1412,6 +1430,24 @@ void MeshPipelines::clearResources(VkDevice device)
 	transparentPipeline.layout = VK_NULL_HANDLE;
 }
 
+void VulkanEngine::writeGlobalTexture(VkDescriptorSet set, int slot, VkImageView view, VkSampler sampler)
+{
+    VkDescriptorImageInfo imageInfo{};
+    imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    imageInfo.imageView = view;
+    imageInfo.sampler = sampler;
+
+    VkWriteDescriptorSet write{};
+    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstSet = set;
+    write.dstBinding = 1;
+    write.dstArrayElement = slot;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    write.descriptorCount = 1;
+    write.pImageInfo = &imageInfo;
+    vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+}
+
 int VulkanEngine::addGlobalTexture(VkImageView view, VkSampler sampler)
 {
     auto existing = globalTextureSlots.find({ view, sampler });
@@ -1423,33 +1459,53 @@ int VulkanEngine::addGlobalTexture(VkImageView view, VkSampler sampler)
         abort();
     }
     int index = globalTextureCount++;
-    VkDescriptorImageInfo imageInfo{};
-    imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    imageInfo.imageView = view;
-    imageInfo.sampler = sampler;
-
-    VkWriteDescriptorSet write{};
-    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    write.dstBinding = 1;
-    write.dstArrayElement = index;
-    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    write.descriptorCount = 1;
-    write.pImageInfo = &imageInfo;
-
-    VkWriteDescriptorSet writes[FRAME_OVERLAP];
     for (int i = 0; i < FRAME_OVERLAP; i++) {
-        writes[i] = write;
-        writes[i].dstSet = frames[i].globalDescriptor;
+        writeGlobalTexture(frames[i].globalDescriptor, index, view, sampler);
     }
-    vkUpdateDescriptorSets(device, FRAME_OVERLAP, writes, 0, nullptr);
     globalTextureSlots[{ view, sampler }] = index;
     return index;
+}
+
+int VulkanEngine::reserveGlobalTexture(VkImageView placeholder, VkSampler sampler)
+{
+    if (globalTextureCount >= MAX_GLOBAL_TEXTURES) {
+        fmt::println("Global texture array is full ({} slots)", MAX_GLOBAL_TEXTURES);
+        abort();
+    }
+    int index = globalTextureCount++;
+    for (int i = 0; i < FRAME_OVERLAP; i++) {
+        writeGlobalTexture(frames[i].globalDescriptor, index, placeholder, sampler);
+    }
+    return index;
+}
+
+void VulkanEngine::retargetGlobalTexture(int slot, VkImageView view, VkSampler sampler)
+{
+    // The current slot's previous submit has finished (beginFrame waited), so it can be rewritten now.
+    const uint32_t current = getCurrentFrameSlot();
+    writeGlobalTexture(frames[current].globalDescriptor, slot, view, sampler);
+    // Other slots may still be in flight; they pick the write up when their frame begins.
+    for (uint32_t s = 0; s < FRAME_OVERLAP; s++) {
+        if (s != current) pendingTextureWrites[s].push_back({ slot, view, sampler });
+    }
+    globalTextureSlots[{ view, sampler }] = slot;
+}
+
+void VulkanEngine::applyPendingTextureWrites(uint32_t slot)
+{
+    for (const PendingTextureWrite& write : pendingTextureWrites[slot]) {
+        writeGlobalTexture(frames[slot].globalDescriptor, write.slot, write.view, write.sampler);
+    }
+    pendingTextureWrites[slot].clear();
 }
 
 void VulkanEngine::forgetGlobalTexture(VkImageView view)
 {
     // Leave descriptor slots untouched: submitted draws may still reference them.
     std::erase_if(globalTextureSlots, [view](const auto& entry) { return entry.first.first == view; });
+    for (auto& pending : pendingTextureWrites) {
+        std::erase_if(pending, [view](const PendingTextureWrite& write) { return write.view == view; });
+    }
 }
 
 void VulkanEngine::forgetGlobalSampler(VkSampler sampler)

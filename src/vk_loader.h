@@ -8,10 +8,11 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include "scene_import.h"
 
 class VulkanEngine;
 
 std::optional<std::shared_ptr<LoadedScene>> loadGltf(VulkanEngine* engine, std::string_view filePath);
 
-// Imports a model with Assimp (OBJ, FBX, ...) and uploads it as a LoadedScene.
-std::optional<std::shared_ptr<LoadedScene>> loadModel(VulkanEngine* engine, const std::string& filePath);
+// CPU only and thread-safe: Assimp import plus conversion. Returns nothing when the file cannot be imported.
+std::optional<SceneImport> importModel(const std::string& filePath);

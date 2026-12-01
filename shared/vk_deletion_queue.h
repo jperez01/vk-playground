@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <mutex>
 
 #include <vulkan/vulkan.h>
 #include <vk_mem_alloc.h>
@@ -36,6 +37,7 @@ private:
 
     std::deque<Entry> entries;
     uint64_t pendingValue { 1 };
+    std::mutex mutex;
 };
 
 namespace vkutil {

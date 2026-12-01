@@ -131,40 +131,6 @@ AllocatedImage UploadBatch::uploadImage(void* data, VkExtent3D size, VkFormat fo
     return new_image;
 }
 
-AllocatedImage UploadBatch::uploadImageMips(const void* data, size_t dataSize, VkFormat format, VkImageUsageFlags usage, std::span<const MipRegion> mips)
-{
-    assert(!mips.empty());
-    AllocatedBuffer uploadbuffer = vkutil::createBuffer(context.allocator, dataSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vkutil::HOST_WRITE_MAPPED);
-    memcpy(uploadbuffer.info.pMappedData, data, dataSize);
-    VK_CHECK(vmaFlushAllocation(context.allocator, uploadbuffer.allocation, 0, VK_WHOLE_SIZE));
-
-    const VkExtent3D size { mips[0].width, mips[0].height, 1 };
-    AllocatedImage new_image = vkutil::createImageWithMips(context.device, context.allocator, size, format,
-        usage | VK_IMAGE_USAGE_TRANSFER_DST_BIT, static_cast<uint32_t>(mips.size()));
-
-    vkutil::transitionImageForTransferDst(cmd, new_image.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-
-    std::vector<VkBufferImageCopy> regions(mips.size());
-    for (uint32_t level = 0; level < mips.size(); level++) {
-        VkBufferImageCopy& region = regions[level];
-        region = {};
-        region.bufferOffset = mips[level].bufferOffset;
-        region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        region.imageSubresource.mipLevel = level;
-        region.imageSubresource.baseArrayLayer = 0;
-        region.imageSubresource.layerCount = 1;
-        region.imageExtent = { mips[level].width, mips[level].height, 1 };
-    }
-    vkCmdCopyBufferToImage(cmd, uploadbuffer.buffer, new_image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        static_cast<uint32_t>(regions.size()), regions.data());
-
-    vkutil::transitionImageForShaderSampling(cmd, new_image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-
-    stagingBuffers.push_back(std::move(uploadbuffer));
-    return new_image;
-}
-
 void UploadBatch::submitAndWait()
 {
     VK_CHECK(vkEndCommandBuffer(cmd));
