@@ -61,16 +61,16 @@ void Application::run() {
             const bool mouse = e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN ||
                 e.type == SDL_MOUSEBUTTONUP || e.type == SDL_MOUSEWHEEL;
             const bool looking = e.type != SDL_MOUSEMOTION || (e.motion.state & SDL_BUTTON_RMASK) != 0;
-            // Movement keys fly the camera only while the right mouse button is held; W/E/R are editor shortcuts otherwise.
-            const bool flying = e.type != SDL_KEYDOWN || (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_RMASK) != 0;
             const bool gizmoCapture = Editor::capturesPointer();
-            // Always deliver key releases, even when a widget takes keyboard focus.
-            if (e.type == SDL_KEYUP || (!gizmoCapture && flying && (!keyboard || !io.WantCaptureKeyboard) &&
-                (!mouse || (!io.WantCaptureMouse && looking)))) {
+            // Key state is tracked unless a text field is being edited; ImGui's keyboard navigation focus must not
+            // swallow it, or the camera would stay stuck after clicking a panel. Ctrl+key combos belong to the editor
+            // shortcuts. Releases are always delivered.
+            const bool deliver = keyboard ? (e.type == SDL_KEYUP || (!io.WantTextInput && !(e.key.keysym.mod & KMOD_CTRL)))
+                : (!mouse || (!gizmoCapture && !io.WantCaptureMouse && looking));
+            if (deliver) {
                 mainCamera.processSDLEvent(e);
             }
-            if (gizmoCapture || io.WantCaptureKeyboard || (e.type == SDL_WINDOWEVENT &&
-                e.window.event == SDL_WINDOWEVENT_FOCUS_LOST)) {
+            if (io.WantTextInput || (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_LOST)) {
                 mainCamera.velocity = glm::vec3(0.f);
             }
         }
