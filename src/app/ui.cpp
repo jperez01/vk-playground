@@ -433,13 +433,13 @@ void drawSelectionOutline(const Node& node, const Editor::LocalBox& box, const g
     drawList->PopClipRect();
 }
 
-// W/E/R pick translate/rotate/scale and Q toggles local axes. Ignored while typing, while an item is active, during a
-// gizmo drag, with modifiers held, or while the right mouse button is down (WASD flies the camera then).
+// Ctrl+W/E/R pick translate/rotate/scale and Ctrl+Q toggles local axes (plain WASD flies the camera). Ignored while
+// typing, while an item is active, during a gizmo drag, or with Alt/Super held.
 void handleGizmoShortcuts()
 {
     const ImGuiIO& io = ImGui::GetIO();
-    if (io.WantTextInput || ImGui::IsAnyItemActive() || state.transformGizmo.isUsing()
-        || io.KeyCtrl || io.KeyAlt || io.KeySuper || ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+    if (!io.KeyCtrl || io.WantTextInput || ImGui::IsAnyItemActive() || state.transformGizmo.isUsing()
+        || io.KeyAlt || io.KeySuper) {
         return;
     }
     auto& gizmo = state.transformGizmo;
@@ -466,11 +466,11 @@ void drawGizmoToolbar(ImVec2 clipPosition)
             if (active) ImGui::PopStyleColor();
             ImGui::SameLine();
         };
-        modeButton("Move (W)", Editor::TransformOperation::Translate);
-        modeButton("Rotate (E)", Editor::TransformOperation::Rotate);
-        modeButton("Scale (R)", Editor::TransformOperation::Scale);
+        modeButton("Move (Ctrl+W)", Editor::TransformOperation::Translate);
+        modeButton("Rotate (Ctrl+E)", Editor::TransformOperation::Rotate);
+        modeButton("Scale (Ctrl+R)", Editor::TransformOperation::Scale);
         ImGui::BeginDisabled(gizmo.operation == Editor::TransformOperation::Scale);
-        ImGui::Checkbox("Local (Q)", &gizmo.localSpace);
+        ImGui::Checkbox("Local (Ctrl+Q)", &gizmo.localSpace);
         ImGui::EndDisabled();
         if (gizmo.operation == Editor::TransformOperation::Scale && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("Scaling always uses local axes.");
