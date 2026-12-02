@@ -1,6 +1,6 @@
 ---
 name: renderer-check
-description: Build and smoke-check vk-playground renderer changes with Debug Vulkan validation, visual inspection, resize/minimize/restore, normal shutdown, and explicit evidence. Use for rendering, shaders, resources, synchronization, swapchain, loading, or UI changes.
+description: Opt-in only: run ONLY when the user explicitly asks for a runtime, Debug, validation, or smoke check of the renderer. Never trigger automatically after a change. Builds and smoke-checks vk-playground with Debug Vulkan validation, visual inspection, resize/minimize/restore, normal shutdown, and explicit evidence.
 ---
 
 # Renderer check
