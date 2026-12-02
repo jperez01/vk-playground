@@ -24,6 +24,8 @@
 #include "gpu_scene.h"
 #include "gpu_culler.h"
 #include "asset_streamer.h"
+#include "shadow_pass.h"
+#include "bloom_pass.h"
 #include <vk_deletion_queue.h>
 #include <vk_descriptors.h>
 #include <vk_pipelines.h>
@@ -97,6 +99,29 @@ private:
     double sum { 0.0 };
 };
 
+// Imported lights are scaled per kind: file intensities differ by orders of magnitude between directional lights
+// (irradiance), point/spot lights (intensity at 1 m, scaled by the file's units squared) and emissive-surface lights.
+struct LightingSettings {
+    bool sunEnabled { true };         // the editor sun (sunlight color/direction); off leaves only scene lights
+    bool emissiveLights { true };     // point lights generated from emissive surfaces at import
+    float directionalScale { 0.005f };
+    float punctualScale { 0.00001f }; // point and spot
+    float emissiveScale { 25.f };     // emissive radiance is limited to ~1; real lamps are not
+};
+
+struct PostSettings {
+    float exposure { 1.f };           // linear multiplier applied before tone mapping
+    uint32_t tonemapOperator { TONEMAP_ACES }; // TONEMAP_*
+    BloomSettings bloom;
+};
+
+// The scene lights uploaded to the GPU this frame, in shader index order. Built once per frame by gatherLights(), so
+// the upload and the shadow caster's index can never disagree.
+struct UploadedLights {
+    std::vector<GPULight> lights;     // at most MAX_SCENE_LIGHTS
+    int firstDirectional { -1 };      // index into `lights`, -1 when there is none
+};
+
 struct EngineStats {
     float frametime;
     int triangleCount;
@@ -110,6 +135,7 @@ struct EngineStats {
     uint32_t geometryRecordSamples { 0 };
     uint32_t candidateSurfaces { 0 };
     uint32_t culledSurfaces { 0 };
+    uint32_t enabledLights { 0 };     // enabled scene lights last frame, before the MAX_SCENE_LIGHTS cap
 };
 
 class VulkanEngine;
@@ -216,18 +242,9 @@ public:
 	VkSampler defaultSamplerNearest;
 	
     GPUSceneData sceneData;
-    // Multipliers for imported lights, per kind: file intensities differ by orders of magnitude between directional
-    // (irradiance) and point/spot (intensity at 1 m, scaled by the file's units squared).
-    float importedDirectionalScale { 0.0005f };
-    float importedPunctualScale { 0.0001f };
-    uint32_t enabledLightCount { 0 };   // enabled scene lights last frame, before the MAX_SCENE_LIGHTS cap
-    float exposure { 1.f };                                // linear multiplier applied before tone mapping
-    uint32_t tonemapOperator { TONEMAP_ACES };             // TONEMAP_*
-    bool shadowsEnabled { true };       // cascaded sun shadows
-    float shadowDistance { 4000.f };    // world units from the camera that the cascades cover
-    float shadowNormalBias { 1.5f };    // receiver offset along the normal, in shadow texels
-    float shadowDepthBias { 1.5f };     // constant depth bias, in shadow texels along the light direction
-    bool sunEnabled { true };           // the editor sun (sunlight color/direction); off leaves only scene lights
+    LightingSettings lighting;
+    ShadowSettings shadows;
+    PostSettings post;
 
     EngineStats stats;
     GpuProfiler gpuProfiler;
@@ -295,11 +312,9 @@ private:
     GpuCuller gpuCuller;
 
     CpuDrawList cpuDrawList;
-    std::array<AllocatedImage, SHADOW_CASCADE_COUNT> shadowMaps;
-    VkPipeline shadowPipeline { VK_NULL_HANDLE };
-    VkPipelineLayout shadowPipelineLayout { VK_NULL_HANDLE };
-    std::array<glm::mat4, SHADOW_CASCADE_COUNT> shadowViewProj {};
-    bool shadowPassActive { false }; // this frame renders sun shadows
+    ShadowPass shadowPass;
+    BloomPass bloomPass;
+    UploadedLights uploadedLights;
 
     // Rebuilds the GpuScene and records its upload; frames in flight keep the old buffers and each slot rebinds on its turn.
     void rebuildGpuScene(VkCommandBuffer cmd);
@@ -307,10 +322,14 @@ private:
     void syncGpuSceneSlot(uint32_t slot);
     // Collects last stats, prepares and records the cull dispatch for the current slot; returns the CPU time spent.
     std::chrono::steady_clock::duration recordGpuCulling(VkCommandBuffer cmd);
-    void writeSceneData();
+    // Host-writes this frame's scene uniforms and light buffer and records the dirty-object uploads. Must come after
+    // updateScene and before any pass that reads them, and outside any rendering scope.
+    void uploadSceneData(VkCommandBuffer cmd);
     void drawGeometryGpuCulled(VkCommandBuffer cmd);
 
     void updateScene(const glm::mat4& viewMatrix);
+    // Builds this frame's uploaded light list, and from it the shadow caster and light count; call before updateShadowCascades.
+    void gatherLights();
     bool beginFrame(uint32_t& swapchainImageIndex);
     VkCommandBuffer beginCommandBuffer();
     void recordBackgroundPass(VkCommandBuffer cmd);
@@ -339,6 +358,7 @@ private:
     void initShadowResources();
     void updateShadowCascades();
     void recordShadowPass(VkCommandBuffer cmd);
+    void recordBloomPass(VkCommandBuffer cmd);
 
     void initDescriptors();
 

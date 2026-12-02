@@ -1,7 +1,9 @@
 #include "dds.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <fstream>
 
 namespace {
 
@@ -119,4 +121,61 @@ VkFormat ddsVkFormat(DdsBlockFormat format, bool srgb)
     case DdsBlockFormat::BC7: return srgb ? VK_FORMAT_BC7_SRGB_BLOCK : VK_FORMAT_BC7_UNORM_BLOCK;
     }
     return VK_FORMAT_UNDEFINED;
+}
+
+std::optional<std::array<float, 3>> ddsAverageLinearColor(const std::string& path)
+{
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    if (!file) return std::nullopt;
+    const size_t fileSize = static_cast<size_t>(file.tellg());
+
+    unsigned char header[DDS_MAX_HEADER_SIZE];
+    const size_t headerSize = std::min(fileSize, DDS_MAX_HEADER_SIZE);
+    file.seekg(0);
+    file.read(reinterpret_cast<char*>(header), static_cast<std::streamsize>(headerSize));
+    const auto info = parseDds(header, headerSize, fileSize);
+    if (!info || info->mips.empty()) return std::nullopt;
+    // Only the BC1/BC2/BC3 color block is decoded here.
+    if (info->format != DdsBlockFormat::BC1 && info->format != DdsBlockFormat::BC2 && info->format != DdsBlockFormat::BC3) {
+        return std::nullopt;
+    }
+
+    // The smallest mip must be a single block (a complete chain ends at 1x1); its texels are the image's average.
+    const DdsMip& smallest = info->mips.back();
+    if (smallest.width > 4 || smallest.height > 4) return std::nullopt;
+    const size_t colorOffset = smallest.offset + (info->format == DdsBlockFormat::BC1 ? 0 : 8);
+    unsigned char block[8];
+    file.seekg(static_cast<std::streamoff>(colorOffset));
+    file.read(reinterpret_cast<char*>(block), sizeof(block));
+    if (!file) return std::nullopt;
+
+    auto unpack565 = [](uint16_t c) {
+        return std::array<float, 3>{ float((c >> 11) & 31) / 31.f, float((c >> 5) & 63) / 63.f, float(c & 31) / 31.f };
+    };
+    uint16_t c0, c1;
+    std::memcpy(&c0, block, 2);
+    std::memcpy(&c1, block + 2, 2);
+    const auto p0 = unpack565(c0);
+    const auto p1 = unpack565(c1);
+    std::array<float, 3> palette[4] = { p0, p1, {}, {} };
+    const bool fourColor = info->format != DdsBlockFormat::BC1 || c0 > c1;
+    for (int i = 0; i < 3; i++) {
+        palette[2][i] = fourColor ? (2.f * p0[i] + p1[i]) / 3.f : (p0[i] + p1[i]) * 0.5f;
+        palette[3][i] = fourColor ? (p0[i] + 2.f * p1[i]) / 3.f : 0.f;
+    }
+
+    uint32_t indices;
+    std::memcpy(&indices, block + 4, 4);
+    // Only the texels inside the mip count; the rest of the block is padding. Texture data is sRGB, the shader sees it linear.
+    auto srgbToLinear = [](float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); };
+    std::array<float, 3> sum{};
+    for (uint32_t y = 0; y < smallest.height; y++) {
+        for (uint32_t x = 0; x < smallest.width; x++) {
+            const auto& color = palette[(indices >> (2 * (y * 4 + x))) & 3];
+            for (int i = 0; i < 3; i++) sum[i] += srgbToLinear(color[i]);
+        }
+    }
+    const float texelCount = static_cast<float>(smallest.width * smallest.height);
+    for (int i = 0; i < 3; i++) sum[i] /= texelCount;
+    return sum;
 }

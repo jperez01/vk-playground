@@ -18,6 +18,10 @@ add_executable (demo
   gpu_scene.cpp
   gpu_culler.h
   gpu_culler.cpp
+  shadow_pass.h
+  shadow_pass.cpp
+  bloom_pass.h
+  bloom_pass.cpp
   asset_streamer.cpp
   asset_streamer.h
   scene_import.h

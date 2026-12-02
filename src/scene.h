@@ -31,6 +31,7 @@ struct SceneLight {
     float innerConeAngle { 0.f };           // half angles in radians, Spot only, inner <= outer
     float outerConeAngle { 0.785398f };
     bool enabled { true };
+    bool emissive { false };                // generated from an emissive surface at import, not authored in the file
 };
 
 struct GLTFMaterial {

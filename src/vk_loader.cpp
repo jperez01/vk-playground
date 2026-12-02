@@ -480,6 +480,108 @@ std::optional<std::shared_ptr<LoadedScene>> loadGltf(VulkanEngine* engine, std::
     return scene;
 }
 
+namespace {
+
+constexpr size_t kMaxEmissiveLights = 192;     // leaves room for authored lights under MAX_SCENE_LIGHTS
+constexpr float kEmissiveClusterMeters = 1.5f; // emissive surfaces closer than this merge into one light
+constexpr float kEmissiveLightRangeMeters = 8.f;
+
+// Turns emissive surfaces into point lights so they light their surroundings, not just themselves. Each surface's
+// emission is its material's emissive color times the average emissive texel (read from the smallest DDS mip), times
+// its world-space area; nearby surfaces are merged and only the strongest clusters are kept.
+std::vector<SceneLight> generateEmissiveLights(const Model& model, const SceneImport& import)
+{
+    std::unordered_map<std::string, glm::vec3> textureAverages;
+    std::vector<glm::vec3> materialRadiance(import.materials.size(), glm::vec3(0.f));
+    for (size_t m = 0; m < import.materials.size(); m++) {
+        const MaterialImport& material = import.materials[m];
+        const glm::vec3 factor(material.constants.emissiveFactors);
+        if (glm::max(factor.x, glm::max(factor.y, factor.z)) <= 0.f) continue;
+
+        glm::vec3 average(1.f); // textures that cannot be read on the CPU count as white
+        if (material.emissiveTexture >= 0) {
+            const std::string& path = import.textures[material.emissiveTexture].filePath;
+            auto cached = textureAverages.find(path);
+            if (cached == textureAverages.end()) {
+                const auto color = path.empty() ? std::nullopt : ddsAverageLinearColor(path);
+                cached = textureAverages.emplace(path, color ? glm::vec3((*color)[0], (*color)[1], (*color)[2]) : glm::vec3(1.f)).first;
+            }
+            average = cached->second;
+        }
+        materialRadiance[m] = factor * average;
+    }
+
+    struct Cluster {
+        glm::vec3 weightedPosition { 0.f };
+        glm::vec3 power { 0.f }; // emitted intensity per color channel, in file (meter) units
+        float weight { 0.f };
+    };
+    std::unordered_map<uint64_t, Cluster> clusters;
+    const float unitsPerMeter = model.unitsPerMeter;
+    const float cellSize = kEmissiveClusterMeters * unitsPerMeter;
+    const float areaToSquareMeters = 1.f / (unitsPerMeter * unitsPerMeter);
+    size_t emissiveSurfaces = 0;
+
+    for (const InstanceImport& instance : import.instances) {
+        for (const SurfaceImport& surface : import.meshes[instance.mesh].surfaces) {
+            const glm::vec3 radiance = materialRadiance[surface.material];
+            if (glm::max(radiance.x, glm::max(radiance.y, radiance.z)) <= 0.f) continue;
+
+            double area = 0.0;
+            glm::dvec3 centroid(0.0);
+            for (uint32_t i = 0; i + 2 < surface.count; i += 3) {
+                const glm::vec3 p0(instance.worldTransform * glm::vec4(import.vertices[import.indices[surface.startIndex + i]].position, 1.f));
+                const glm::vec3 p1(instance.worldTransform * glm::vec4(import.vertices[import.indices[surface.startIndex + i + 1]].position, 1.f));
+                const glm::vec3 p2(instance.worldTransform * glm::vec4(import.vertices[import.indices[surface.startIndex + i + 2]].position, 1.f));
+                const double triangleArea = 0.5 * glm::length(glm::cross(p1 - p0, p2 - p0));
+                area += triangleArea;
+                centroid += triangleArea * glm::dvec3((p0 + p1 + p2) / 3.f);
+            }
+            if (area <= 0.0) continue;
+            const glm::vec3 position(centroid / area);
+            const glm::vec3 power = radiance * static_cast<float>(area) * areaToSquareMeters;
+            const float weight = glm::max(power.x, glm::max(power.y, power.z));
+            if (weight <= 1e-7f) continue;
+            emissiveSurfaces++;
+
+            const glm::ivec3 cell(glm::floor(position / cellSize));
+            const uint64_t key = (uint64_t(cell.x) & 0x1FFFFF) | ((uint64_t(cell.y) & 0x1FFFFF) << 21) | ((uint64_t(cell.z) & 0x1FFFFF) << 42);
+            Cluster& cluster = clusters[key];
+            cluster.weightedPosition += position * weight;
+            cluster.power += power;
+            cluster.weight += weight;
+        }
+    }
+
+    std::vector<Cluster> sorted;
+    sorted.reserve(clusters.size());
+    for (auto& [key, cluster] : clusters) sorted.push_back(cluster);
+    std::sort(sorted.begin(), sorted.end(), [](const Cluster& a, const Cluster& b) { return a.weight > b.weight; });
+    if (sorted.size() > kMaxEmissiveLights) sorted.resize(kMaxEmissiveLights);
+
+    std::vector<SceneLight> lights;
+    lights.reserve(sorted.size());
+    for (size_t i = 0; i < sorted.size(); i++) {
+        const Cluster& cluster = sorted[i];
+        SceneLight light;
+        light.name = "Emissive " + std::to_string(i);
+        light.type = LightType::Point;
+        light.position = cluster.weightedPosition / cluster.weight;
+        light.intensity = glm::max(cluster.power.x, glm::max(cluster.power.y, cluster.power.z));
+        light.color = cluster.power / light.intensity;
+        light.range = kEmissiveLightRangeMeters;
+        light.emissive = true;
+        lights.push_back(std::move(light));
+    }
+    if (!lights.empty()) {
+        std::cerr << "Generated " << lights.size() << " emissive lights from " << emissiveSurfaces << " emissive surfaces ("
+            << clusters.size() << " clusters)\n";
+    }
+    return lights;
+}
+
+} // namespace
+
 std::optional<SceneImport> importModel(const std::string& filePath)
 {
     Model model(filePath);
@@ -614,6 +716,9 @@ std::optional<SceneImport> importModel(const std::string& filePath)
 
     import.lights = std::move(model.lights);
     import.unitsPerMeter = model.unitsPerMeter;
+    std::vector<SceneLight> emissiveLights = generateEmissiveLights(model, import);
+    import.lights.insert(import.lights.end(), std::make_move_iterator(emissiveLights.begin()),
+        std::make_move_iterator(emissiveLights.end()));
 
     return import;
 }

@@ -251,6 +251,17 @@ VkPipelineLayoutCreateInfo vkinit::pipelineLayoutCreateInfo()
     return info;
 }
 
+VkWriteDescriptorSet vkinit::imageDescriptorWrite(uint32_t binding, VkDescriptorType type, const VkDescriptorImageInfo* info)
+{
+    VkWriteDescriptorSet write {};
+    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstBinding = binding;
+    write.descriptorCount = 1;
+    write.descriptorType = type;
+    write.pImageInfo = info;
+    return write;
+}
+
 VkPipelineShaderStageCreateInfo vkinit::pipelineShaderStageCreateInfo(VkShaderStageFlagBits stage,
     VkShaderModule shaderModule,
     const char * entry)

@@ -30,3 +30,9 @@ std::span<const uint32_t> CpuDrawList::prepareFrustumCulled(const GpuScene& scen
     sortFarToNear(visibleTransparentIds_, objects, cameraPos, transparentSortKeys_);
     return visibleOpaqueIds_;
 }
+
+std::span<const uint32_t> CpuDrawList::prepareOpaqueCasters(const GpuScene& scene, const learning::FrustumPlanes& frustum)
+{
+    filterVisible(scene.opaqueIds(), scene.objects(), frustum, visibleOpaqueIds_);
+    return visibleOpaqueIds_;
+}

@@ -103,7 +103,9 @@ void GpuProfiler::begin(VkCommandBuffer cmd, uint32_t frameSlot, GpuPass pass)
     if (beginLabel) {
         static const float colors[PassCount][4] = {
             { 0.3f, 0.6f, 0.9f, 1.f },
+            { 0.5f, 0.5f, 0.7f, 1.f },
             { 0.9f, 0.5f, 0.2f, 1.f },
+            { 0.9f, 0.4f, 0.5f, 1.f },
             { 0.4f, 0.8f, 0.4f, 1.f },
             { 0.8f, 0.4f, 0.8f, 1.f },
             { 0.9f, 0.8f, 0.3f, 1.f },
@@ -146,7 +148,9 @@ const char* GpuProfiler::passName(GpuPass pass)
 {
     switch (pass) {
     case GpuPass::Background: return "Background";
+    case GpuPass::Shadow: return "Shadow";
     case GpuPass::Geometry: return "Geometry";
+    case GpuPass::Bloom: return "Bloom";
     case GpuPass::Tonemap: return "Tonemap";
     case GpuPass::Blit: return "Blit to swapchain";
     case GpuPass::Ui: return "ImGui";

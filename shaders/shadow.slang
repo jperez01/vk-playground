@@ -24,7 +24,7 @@ ShadowVertexOutput vertexMain(uint gl_VertexIndex : SV_VertexID, uint objectInde
     return output;
 }
 
-// Only alpha-cutout materials need a fragment shader: same cutoff as the color pass in basic.slang.
+// Depth comes from the rasterizer; this only cuts out alpha-tested texels, with the same cutoff as basic.slang.
 [shader("fragment")]
 void fragmentMain(ShadowVertexOutput input) {
     if ((input.outMaterial.y & MATERIAL_FLAG_PBR_TEXTURES) != 0) {
