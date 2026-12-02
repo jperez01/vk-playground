@@ -39,4 +39,8 @@ VkPipelineLayoutCreateInfo pipelineLayoutCreateInfo();
 VkPipelineShaderStageCreateInfo pipelineShaderStageCreateInfo(VkShaderStageFlagBits stage,
     VkShaderModule shaderModule,
     const char * entry = "main");
+
+// One image descriptor write for `binding`, for push descriptors (no destination set). `info` must outlive the call that
+// consumes the write.
+VkWriteDescriptorSet imageDescriptorWrite(uint32_t binding, VkDescriptorType type, const VkDescriptorImageInfo* info);
 } // namespace vkinit

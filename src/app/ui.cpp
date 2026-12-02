@@ -389,9 +389,9 @@ void drawBackground(VulkanEngine& engine)
             engine.post.tonemapOperator = static_cast<uint32_t>(tonemapOperator);
         }
         ImGui::SeparatorText("Bloom");
-        ImGui::Checkbox("Enabled##bloom", &engine.post.bloomEnabled);
-        ImGui::DragFloat("Intensity##bloom", &engine.post.bloomIntensity, 0.005f, 0.f, 4.f, "%.3f");
-        ImGui::DragFloat("Threshold", &engine.post.bloomThreshold, 0.01f, 0.f, 16.f, "%.2f");
+        ImGui::Checkbox("Enabled##bloom", &engine.post.bloom.enabled);
+        ImGui::DragFloat("Intensity##bloom", &engine.post.bloom.intensity, 0.005f, 0.f, 4.f, "%.3f");
+        ImGui::DragFloat("Threshold", &engine.post.bloom.threshold, 0.01f, 0.f, 16.f, "%.2f");
     }
     ImGui::End();
 }

@@ -24,6 +24,8 @@
 #include "gpu_scene.h"
 #include "gpu_culler.h"
 #include "asset_streamer.h"
+#include "shadow_pass.h"
+#include "bloom_pass.h"
 #include <vk_deletion_queue.h>
 #include <vk_descriptors.h>
 #include <vk_pipelines.h>
@@ -107,20 +109,10 @@ struct LightingSettings {
     float emissiveScale { 25.f };     // emissive radiance is limited to ~1; real lamps are not
 };
 
-struct ShadowSettings {
-    bool enabled { true };            // cascaded sun shadows
-    float distance { 4000.f };        // world units from the camera that the cascades cover
-    float normalBiasTexels { 1.5f };  // receiver offset along the normal
-    float depthBiasTexels { 1.5f };   // constant depth bias along the light direction
-};
-
 struct PostSettings {
     float exposure { 1.f };           // linear multiplier applied before tone mapping
     uint32_t tonemapOperator { TONEMAP_ACES }; // TONEMAP_*
-    bool bloomEnabled { true };
-    float bloomIntensity { 0.1f };    // bloom added to the HDR color before tone mapping
-    float bloomThreshold { 1.0f };    // scene-linear brightness above which pixels glow
-    bool bloomActive() const { return bloomEnabled && bloomIntensity > 0.f; }
+    BloomSettings bloom;
 };
 
 // The scene lights uploaded to the GPU this frame, in shader index order. Built once per frame by gatherLights(), so
@@ -320,21 +312,9 @@ private:
     GpuCuller gpuCuller;
 
     CpuDrawList cpuDrawList;
-    std::array<AllocatedImage, SHADOW_CASCADE_COUNT> shadowMaps;
-    VkPipeline shadowPipeline { VK_NULL_HANDLE };
-    VkPipelineLayout shadowPipelineLayout { VK_NULL_HANDLE };
-    std::array<glm::mat4, SHADOW_CASCADE_COUNT> shadowViewProj {};
-    bool shadowPassActive { false }; // this frame renders sun shadows
+    ShadowPass shadowPass;
+    BloomPass bloomPass;
     UploadedLights uploadedLights;
-
-    static constexpr uint32_t kBloomMaxMips = 6;
-    AllocatedImage bloomImage;                                // half resolution, kBloomMaxMips mips
-    std::array<VkImageView, kBloomMaxMips> bloomViews {};     // one single-mip view per level
-    uint32_t bloomMipCount { 0 };
-    VkSampler bloomSampler { VK_NULL_HANDLE };
-    VkPipeline bloomPipeline { VK_NULL_HANDLE };
-    VkPipelineLayout bloomPipelineLayout { VK_NULL_HANDLE };
-    VkDescriptorSetLayout bloomDescriptorLayout { VK_NULL_HANDLE };
 
     // Rebuilds the GpuScene and records its upload; frames in flight keep the old buffers and each slot rebinds on its turn.
     void rebuildGpuScene(VkCommandBuffer cmd);
@@ -342,7 +322,9 @@ private:
     void syncGpuSceneSlot(uint32_t slot);
     // Collects last stats, prepares and records the cull dispatch for the current slot; returns the CPU time spent.
     std::chrono::steady_clock::duration recordGpuCulling(VkCommandBuffer cmd);
-    void writeSceneData();
+    // Host-writes this frame's scene uniforms and light buffer and records the dirty-object uploads. Must come after
+    // updateScene and before any pass that reads them, and outside any rendering scope.
+    void uploadSceneData(VkCommandBuffer cmd);
     void drawGeometryGpuCulled(VkCommandBuffer cmd);
 
     void updateScene(const glm::mat4& viewMatrix);
@@ -374,12 +356,9 @@ private:
     void initBackgroundPipelines();
 	void initPostProcessPipeline();
     void initShadowResources();
-    void initBloomPipeline();
-    void createBloomTargets(VkExtent2D extent);
-    void destroyBloomTargets();
-    void recordBloomPass(VkCommandBuffer cmd);
     void updateShadowCascades();
     void recordShadowPass(VkCommandBuffer cmd);
+    void recordBloomPass(VkCommandBuffer cmd);
 
     void initDescriptors();
 

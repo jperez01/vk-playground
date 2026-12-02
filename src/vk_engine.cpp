@@ -45,8 +45,6 @@ constexpr float editorFontSize = 18.0f;
 constexpr float cameraFovYDegrees = 70.f;
 constexpr float cameraNearPlane = 0.1f;
 constexpr float cameraFarPlane = 10000.f;
-// The first shadow cascade starts at shadow distance / this, so cascade resolution is not spent on the first centimeters.
-constexpr float shadowNearDivisor = 400.f;
 }
 
 void VulkanEngine::init()
@@ -166,8 +164,8 @@ void VulkanEngine::cleanup()
 	// Explicitly clear global resources so their RAII destructors fire before the device is destroyed
 	drawImage = {};
 	depthImage = {};
-	for (auto& shadowMap : shadowMaps) shadowMap = {};
-	destroyBloomTargets();
+	shadowPass.destroy(device);
+	bloomPass.destroy(device);
 	postProcessingImage = {};
 	whiteImage = {};
 	blackImage = {};
@@ -213,12 +211,6 @@ void VulkanEngine::cleanup()
 
 	vkDestroyPipeline(device, postProcessPipeline, nullptr);
 	vkDestroyPipelineLayout(device, postProcessPipelineLayout, nullptr);
-	vkDestroyPipeline(device, shadowPipeline, nullptr);
-	vkDestroyPipelineLayout(device, shadowPipelineLayout, nullptr);
-	vkDestroyPipeline(device, bloomPipeline, nullptr);
-	vkDestroyPipelineLayout(device, bloomPipelineLayout, nullptr);
-	vkDestroyDescriptorSetLayout(device, bloomDescriptorLayout, nullptr);
-	vkDestroySampler(device, bloomSampler, nullptr);
 
 	vkDestroyDescriptorPool(device, globalDescriptorAllocator.pool, nullptr);
 	vkDestroyDescriptorPool(device, imguiPool, nullptr);
@@ -384,14 +376,7 @@ void VulkanEngine::recordGeometryPass(VkCommandBuffer cmd)
 	}
 	const uint32_t slot = getCurrentFrameSlot();
 
-    // Host writes of this frame's scene uniforms; the submission reads them.
-    writeSceneData();
-
 	gpuProfiler.begin(cmd, slot, GpuPass::Geometry);
-
-	// Transfers into the object buffer must be recorded outside the rendering instance begun below.
-	gpuScene.flushDirty(cmd, slot);
-	recordShadowPass(cmd);
 
 	std::chrono::steady_clock::duration prepareElapsed{};
 	if (cullMode == CullMode::Gpu) {
@@ -434,122 +419,51 @@ void VulkanEngine::recordGeometryPass(VkCommandBuffer cmd)
 	stats.geometryRecordSamples = geometryRecordWindow.sampleCount();
 
 	vkCmdEndRendering(cmd);
+
+	// The bloom and tonemap passes read the finished draw image from compute.
+	vkutil::transitionImage(cmd, drawImage.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+		VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+		VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT);
 	gpuProfiler.end(cmd, slot, GpuPass::Geometry);
 }
 
-// Builds the bloom chain from the draw image: threshold and downsample through the mips, then upsample back up,
-// adding each level into the next larger one. The result is bloom mip 0, sampled by the tonemap pass.
+// Builds the bloom chain from the HDR draw image (see BloomPass).
 void VulkanEngine::recordBloomPass(VkCommandBuffer cmd)
 {
-	// The tonemap pass always binds the bloom image, so it is transitioned even when bloom is off.
-	vkutil::transitionImage(cmd, bloomImage.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
-		VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT,
-		VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_SHADER_READ_BIT);
-	if (!post.bloomActive()) return;
-
-	std::array<VkExtent2D, kBloomMaxMips> valid{};
-	valid[0] = { std::max(1u, drawExtent.width / 2), std::max(1u, drawExtent.height / 2) };
-	for (uint32_t mip = 1; mip < bloomMipCount; mip++) {
-		valid[mip] = { std::max(1u, valid[mip - 1].width / 2), std::max(1u, valid[mip - 1].height / 2) };
-	}
-	auto allocated = [&](uint32_t mip) {
-		return VkExtent2D{ std::max(1u, bloomImage.imageExtent.width >> mip), std::max(1u, bloomImage.imageExtent.height >> mip) };
-	};
-
-	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bloomPipeline);
-	auto dispatch = [&](VkImageView source, VkExtent2D sourceValid, VkExtent2D sourceAllocated,
-		VkImageView destination, VkExtent2D destinationValid, uint32_t mode) {
-		GPUBloomPushConstants constants{};
-		constants.srcScaleX = static_cast<float>(sourceValid.width) / static_cast<float>(sourceAllocated.width);
-		constants.srcScaleY = static_cast<float>(sourceValid.height) / static_cast<float>(sourceAllocated.height);
-		constants.dstWidth = destinationValid.width;
-		constants.dstHeight = destinationValid.height;
-		constants.threshold = post.bloomThreshold;
-		constants.mode = mode;
-		vkCmdPushConstants(cmd, bloomPipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(constants), &constants);
-
-		VkDescriptorImageInfo sourceInfo{ .sampler = bloomSampler, .imageView = source, .imageLayout = VK_IMAGE_LAYOUT_GENERAL };
-		VkDescriptorImageInfo destinationInfo{ .sampler = VK_NULL_HANDLE, .imageView = destination, .imageLayout = VK_IMAGE_LAYOUT_GENERAL };
-		VkWriteDescriptorSet writes[2] = {};
-		writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-		writes[0].dstBinding = 0;
-		writes[0].descriptorCount = 1;
-		writes[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-		writes[0].pImageInfo = &sourceInfo;
-		writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-		writes[1].dstBinding = 1;
-		writes[1].descriptorCount = 1;
-		writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-		writes[1].pImageInfo = &destinationInfo;
-		vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bloomPipelineLayout, 0, 2, writes);
-		vkCmdDispatch(cmd, (destinationValid.width + 7) / 8, (destinationValid.height + 7) / 8, 1);
-		// Every dispatch reads what the previous one wrote.
-		vkutil::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
-			VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
-	};
-
-	dispatch(drawImage.imageView, drawExtent, VkExtent2D{ drawImage.imageExtent.width, drawImage.imageExtent.height },
-		bloomViews[0], valid[0], BLOOM_MODE_PREFILTER);
-	for (uint32_t mip = 1; mip < bloomMipCount; mip++) {
-		dispatch(bloomViews[mip - 1], valid[mip - 1], allocated(mip - 1), bloomViews[mip], valid[mip], BLOOM_MODE_DOWN);
-	}
-	for (uint32_t mip = bloomMipCount - 1; mip-- > 0;) {
-		dispatch(bloomViews[mip + 1], valid[mip + 1], allocated(mip + 1), bloomViews[mip], valid[mip], BLOOM_MODE_UP);
-	}
+	const uint32_t slot = getCurrentFrameSlot();
+	gpuProfiler.begin(cmd, slot, GpuPass::Bloom);
+	bloomPass.record(cmd, drawImage, drawExtent, post.bloom);
+	gpuProfiler.end(cmd, slot, GpuPass::Bloom);
 }
 
-// Tonemaps the draw image into the post processing image with a compute dispatch.
+// Tonemaps the draw image, with bloom added, into the post processing image with a compute dispatch.
 void VulkanEngine::recordTonemapPass(VkCommandBuffer cmd)
 {
 	const uint32_t slot = getCurrentFrameSlot();
 
-	//transition the draw image and post processing image to GENERAL for compute
 	gpuProfiler.begin(cmd, slot, GpuPass::Tonemap);
-	vkutil::transitionImage(cmd, drawImage.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
-		VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-		VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT);
-
 	vkutil::transitionImage(cmd, postProcessingImage.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
 		VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
 		VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
 
-	recordBloomPass(cmd);
-
 	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, postProcessPipeline);
+	const glm::vec2 bloomUvPerTexel = bloomPass.uvPerTexel(drawExtent);
 	GPUTonemapPushConstants tonemapConstants{};
 	tonemapConstants.exposure = post.exposure;
 	tonemapConstants.tonemapOperator = post.tonemapOperator;
-	tonemapConstants.bloomIntensity = post.bloomActive() ? post.bloomIntensity : 0.f;
-	// Bloom covers the draw extent at half size: uv = (texel + 0.5) * (valid bloom size / allocated size) / draw extent.
-	tonemapConstants.bloomUvPerTexelX = static_cast<float>(std::max(1u, drawExtent.width / 2))
-		/ static_cast<float>(bloomImage.imageExtent.width) / static_cast<float>(drawExtent.width);
-	tonemapConstants.bloomUvPerTexelY = static_cast<float>(std::max(1u, drawExtent.height / 2))
-		/ static_cast<float>(bloomImage.imageExtent.height) / static_cast<float>(drawExtent.height);
+	tonemapConstants.bloomIntensity = post.bloom.active() ? post.bloom.intensity : 0.f;
+	tonemapConstants.bloomUvPerTexelX = bloomUvPerTexel.x;
+	tonemapConstants.bloomUvPerTexelY = bloomUvPerTexel.y;
 	vkCmdPushConstants(cmd, postProcessPipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(tonemapConstants), &tonemapConstants);
 
-	VkDescriptorImageInfo drawInfo{ .sampler = VK_NULL_HANDLE, .imageView = drawImage.imageView, .imageLayout = VK_IMAGE_LAYOUT_GENERAL };
-	VkDescriptorImageInfo postInfo{ .sampler = VK_NULL_HANDLE, .imageView = postProcessingImage.imageView, .imageLayout = VK_IMAGE_LAYOUT_GENERAL };
-	VkDescriptorImageInfo bloomInfo{ .sampler = bloomSampler, .imageView = bloomViews[0], .imageLayout = VK_IMAGE_LAYOUT_GENERAL };
-
-	VkWriteDescriptorSet writes[3] = {};
-	writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-	writes[0].dstBinding = 0;
-	writes[0].descriptorCount = 1;
-	writes[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-	writes[0].pImageInfo = &drawInfo;
-
-	writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-	writes[1].dstBinding = 1;
-	writes[1].descriptorCount = 1;
-	writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-	writes[1].pImageInfo = &postInfo;
-
-	writes[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-	writes[2].dstBinding = 2;
-	writes[2].descriptorCount = 1;
-	writes[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-	writes[2].pImageInfo = &bloomInfo;
-
+	const VkDescriptorImageInfo drawInfo{ .sampler = VK_NULL_HANDLE, .imageView = drawImage.imageView, .imageLayout = VK_IMAGE_LAYOUT_GENERAL };
+	const VkDescriptorImageInfo postInfo{ .sampler = VK_NULL_HANDLE, .imageView = postProcessingImage.imageView, .imageLayout = VK_IMAGE_LAYOUT_GENERAL };
+	const VkDescriptorImageInfo bloomInfo{ .sampler = bloomPass.sampler(), .imageView = bloomPass.outputView(), .imageLayout = VK_IMAGE_LAYOUT_GENERAL };
+	const VkWriteDescriptorSet writes[3] = {
+		vkinit::imageDescriptorWrite(0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &drawInfo),
+		vkinit::imageDescriptorWrite(1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &postInfo),
+		vkinit::imageDescriptorWrite(2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &bloomInfo),
+	};
 	vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, postProcessPipelineLayout, 0, 3, writes);
 
 	vkCmdDispatch(cmd, (uint32_t)std::ceil(drawExtent.width / 16.0), (uint32_t)std::ceil(drawExtent.height / 16.0), 1);
@@ -697,7 +611,10 @@ void VulkanEngine::draw()
 	syncGpuSceneSlot(getCurrentFrameSlot());
 
 	recordBackgroundPass(cmd);
+	uploadSceneData(cmd);
+	recordShadowPass(cmd);
 	recordGeometryPass(cmd);
+	recordBloomPass(cmd);
 	recordTonemapPass(cmd);
 	recordBlitPass(cmd, swapchainImageIndex);
 	recordUiPass(cmd, swapchainImageIndex);
@@ -858,7 +775,7 @@ void VulkanEngine::gatherLights()
     sceneData.lightCount = static_cast<uint32_t>(uploadedLights.lights.size());
 }
 
-void VulkanEngine::writeSceneData()
+void VulkanEngine::uploadSceneData(VkCommandBuffer cmd)
 {
     FrameData& frame = getCurrentFrame();
 
@@ -873,166 +790,46 @@ void VulkanEngine::writeSceneData()
     // The sun sliders keep their values; only what the shader sees is zeroed.
     if (!lighting.sunEnabled) sceneUniformData->sunlightColor = glm::vec4(0.f);
     VK_CHECK(vmaFlushAllocation(allocator, frame.sceneDataBuffer.allocation, 0, sizeof(GPUSceneData)));
+
+    // Transfers into the object buffer must be recorded outside any rendering scope.
+    gpuScene.flushDirty(cmd, getCurrentFrameSlot());
 }
 
 void VulkanEngine::initShadowResources()
 {
-    static_assert(SHADOW_CASCADE_COUNT == learning::kShadowCascadeCount);
+    shadowPass.init(device, allocator, gpuSceneDataDescriptorLayout);
     for (int i = 0; i < SHADOW_CASCADE_COUNT; i++) {
-        shadowMaps[i] = vkutil::createImage(device, allocator, VkExtent3D{ SHADOW_MAP_SIZE, SHADOW_MAP_SIZE, 1 },
-            VK_FORMAT_D32_SFLOAT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, false);
         // Read with nearest sampling and compared manually in basic.slang.
-        sceneData.shadowTexIDs[i] = addGlobalTexture(shadowMaps[i].imageView, defaultSamplerNearest);
+        sceneData.shadowTexIDs[i] = addGlobalTexture(shadowPass.map(i).imageView, defaultSamplerNearest);
     }
-
-    VkShaderModule vertexShader;
-    VkShaderModule fragmentShader;
-    if (!vkutil::loadShaderModule("shadow.vert", device, &vertexShader)
-        || !vkutil::loadShaderModule("shadow.frag", device, &fragmentShader)) {
-        fmt::println("Error when building the shadow shader modules");
-        abort();
-    }
-
-    VkPushConstantRange pushRange{};
-    pushRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
-    pushRange.offset = 0;
-    pushRange.size = sizeof(GPUShadowPushConstants);
-    VkPipelineLayoutCreateInfo layoutInfo = vkinit::pipelineLayoutCreateInfo();
-    layoutInfo.setLayoutCount = 1;
-    layoutInfo.pSetLayouts = &gpuSceneDataDescriptorLayout;
-    layoutInfo.pushConstantRangeCount = 1;
-    layoutInfo.pPushConstantRanges = &pushRange;
-    VK_CHECK(vkCreatePipelineLayout(device, &layoutInfo, nullptr, &shadowPipelineLayout));
-
-    PipelineBuilder builder;
-    builder.setShaders(vertexShader, fragmentShader);
-    builder.setInputTopology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
-    builder.setPolygonMode(VK_POLYGON_MODE_FILL);
-    builder.setMultisamplingNone();
-    builder.disableBlending();
-    builder.setDepthOnly();
-    builder.setDepthFormat(shadowMaps[0].imageFormat);
-    builder.pipelineLayout = shadowPipelineLayout;
-    shadowPipeline = builder.buildPipeline(device);
-    if (shadowPipeline == VK_NULL_HANDLE) abort();
-
-    vkDestroyShaderModule(device, fragmentShader, nullptr);
-    vkDestroyShaderModule(device, vertexShader, nullptr);
 }
 
-// Fits the sun's cascades to the camera and publishes them (and this frame's on/off state) in the scene uniforms.
+// Picks the shadow caster and fits its cascades to the camera.
 void VulkanEngine::updateShadowCascades()
 {
-    // The shadow caster is the editor sun when it is on, else the first enabled directional light.
-    glm::vec3 lightDirection(sceneData.sunlightDirection);
-    int casterIndex = -1; // index in the uploaded light list; -1 is the editor sun
-    bool haveCaster = lighting.sunEnabled;
-    if (!lighting.sunEnabled && uploadedLights.firstDirectional >= 0) {
-        haveCaster = true;
-        casterIndex = uploadedLights.firstDirectional;
-        lightDirection = uploadedLights.lights[casterIndex].direction;
-    }
-    sceneData.shadowLightIndex = casterIndex;
-    shadowPassActive = shadows.enabled && haveCaster && !gpuScene.empty() && glm::dot(lightDirection, lightDirection) > 1e-8f
-        && shadows.distance > 1.f && drawExtent.width > 0 && drawExtent.height > 0;
-    sceneData.shadowEnabled = shadowPassActive ? 1 : 0;
-    if (!shadowPassActive) return;
-
-    // Bounding sphere of everything that can cast a shadow.
-    glm::vec3 lowest(std::numeric_limits<float>::max());
-    glm::vec3 highest(std::numeric_limits<float>::lowest());
-    for (const GpuSceneObject& object : gpuScene.objects()) {
-        lowest = glm::min(lowest, object.worldBounds.center - object.worldBounds.halfExtents);
-        highest = glm::max(highest, object.worldBounds.center + object.worldBounds.halfExtents);
+    // The caster is the editor sun when it is on, else the first enabled directional light.
+    std::optional<ShadowCaster> caster;
+    if (lighting.sunEnabled) {
+        caster = ShadowCaster{ glm::vec3(sceneData.sunlightDirection), -1 };
+    } else if (uploadedLights.firstDirectional >= 0) {
+        const int index = uploadedLights.firstDirectional;
+        caster = ShadowCaster{ uploadedLights.lights[index].direction, index };
     }
 
-    learning::ShadowCascadeInput input{};
-    input.view = sceneData.view;
-    input.fovY = glm::radians(cameraFovYDegrees);
-    input.aspect = static_cast<float>(drawExtent.width) / static_cast<float>(drawExtent.height);
-    input.nearPlane = std::max(cameraNearPlane, shadows.distance / shadowNearDivisor);
-    input.shadowDistance = shadows.distance;
-    input.lightDirection = lightDirection;
-    input.sceneCenter = (lowest + highest) * 0.5f;
-    input.sceneRadius = glm::length(highest - lowest) * 0.5f;
-    input.mapSize = SHADOW_MAP_SIZE;
-    const learning::ShadowCascadeSet cascades = learning::computeShadowCascades(input);
-
-    glm::vec4 splits(0.f), texelSizes(0.f), depthBiases(0.f);
-    for (int i = 0; i < SHADOW_CASCADE_COUNT; i++) {
-        shadowViewProj[i] = cascades.viewProj[i];
-        sceneData.cascadeViewProj[i] = cascades.viewProj[i];
-        splits[i] = cascades.splitFar[i];
-        texelSizes[i] = cascades.texelWorldSize[i];
-        // Bias is authored in texels along the light; the shader compares in [0,1] depth.
-        depthBiases[i] = shadows.depthBiasTexels * cascades.texelWorldSize[i] / cascades.depthRange[i];
-    }
-    sceneData.cascadeSplits = splits;
-    sceneData.cascadeTexelSize = texelSizes;
-    sceneData.cascadeDepthBias = depthBiases;
-    sceneData.shadowNormalBiasTexels = shadows.normalBiasTexels;
+    ShadowCamera camera{};
+    camera.view = sceneData.view;
+    camera.fovY = glm::radians(cameraFovYDegrees);
+    camera.aspect = drawExtent.height > 0 ? static_cast<float>(drawExtent.width) / static_cast<float>(drawExtent.height) : 0.f;
+    camera.nearPlane = cameraNearPlane;
+    shadowPass.update(shadows, caster, camera, gpuScene, sceneData);
 }
 
-// Renders the sun's depth cascades. Always transitions the maps (cleared, empty when shadows are off) so the
-// descriptors never see an undefined layout.
 void VulkanEngine::recordShadowPass(VkCommandBuffer cmd)
 {
-    const VkExtent2D extent{ SHADOW_MAP_SIZE, SHADOW_MAP_SIZE };
-    const glm::vec3 cameraPos = glm::vec3(glm::inverse(sceneData.view)[3]);
-    const auto& objects = gpuScene.objects();
-
-    for (int cascade = 0; cascade < SHADOW_CASCADE_COUNT; cascade++) {
-        AllocatedImage& map = shadowMaps[cascade];
-        vkutil::transitionImage(cmd, map.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-            VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
-
-        VkRenderingAttachmentInfo depthAttachment = vkinit::depthAttachmentInfo(map.imageView, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
-        VkRenderingInfo renderInfo{ .sType = VK_STRUCTURE_TYPE_RENDERING_INFO };
-        renderInfo.renderArea = VkRect2D{ { 0, 0 }, extent };
-        renderInfo.layerCount = 1;
-        renderInfo.pDepthAttachment = &depthAttachment;
-        vkCmdBeginRendering(cmd, &renderInfo);
-
-        if (shadowPassActive) {
-            const VkViewport viewport{ 0.f, 0.f, static_cast<float>(SHADOW_MAP_SIZE), static_cast<float>(SHADOW_MAP_SIZE), 0.f, 1.f };
-            const VkRect2D scissor{ { 0, 0 }, extent };
-            vkCmdSetViewport(cmd, 0, 1, &viewport);
-            vkCmdSetScissor(cmd, 0, 1, &scissor);
-            // No culling: open, single-sided geometry must still block light.
-            vkCmdSetCullMode(cmd, VK_CULL_MODE_NONE);
-            vkCmdSetFrontFace(cmd, VK_FRONT_FACE_COUNTER_CLOCKWISE);
-            vkCmdSetDepthTestEnable(cmd, VK_TRUE);
-            vkCmdSetDepthWriteEnable(cmd, VK_TRUE);
-            vkCmdSetDepthCompareOp(cmd, VK_COMPARE_OP_GREATER_OR_EQUAL);
-
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowPipeline);
-            const VkDescriptorSet globalDescriptor = getCurrentFrame().globalDescriptor;
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowPipelineLayout, 0, 1, &globalDescriptor, 0, nullptr);
-            vkCmdPushConstants(cmd, shadowPipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(GPUShadowPushConstants),
-                &shadowViewProj[cascade]);
-
-            // Opaque casters only; the caster volume is the cascade's box, culled on the CPU in every cull mode.
-            const auto casterIds = cpuDrawList.prepareFrustumCulled(gpuScene, cameraPos,
-                learning::extractFrustumPlanes(shadowViewProj[cascade]));
-            VkBuffer lastIndexBuffer = VK_NULL_HANDLE;
-            for (uint32_t objectId : casterIds) {
-                const GpuSceneObject& object = objects[objectId];
-                if (object.indexBuffer != lastIndexBuffer) {
-                    lastIndexBuffer = object.indexBuffer;
-                    vkCmdBindIndexBuffer(cmd, object.indexBuffer, 0, VK_INDEX_TYPE_UINT32);
-                }
-                vkCmdDrawIndexed(cmd, object.indexCount, 1, object.firstIndex, 0, objectId);
-            }
-        }
-
-        vkCmdEndRendering(cmd);
-        vkutil::transitionImage(cmd, map.image, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-            VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
-    }
+    const uint32_t slot = getCurrentFrameSlot();
+    gpuProfiler.begin(cmd, slot, GpuPass::Shadow);
+    shadowPass.record(cmd, getCurrentFrame().globalDescriptor, gpuScene, cpuDrawList);
+    gpuProfiler.end(cmd, slot, GpuPass::Shadow);
 }
 
 // CPU path: one direct indexed draw per visible surface. firstInstance is the object id.
@@ -1260,34 +1057,7 @@ void VulkanEngine::createRenderTargets(VkExtent2D extent)
 
 	postProcessingImage = vkutil::createImage(device, allocator, size, VK_FORMAT_R16G16B16A16_SFLOAT,
 		VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, false);
-	createBloomTargets(extent);
-}
-
-void VulkanEngine::createBloomTargets(VkExtent2D extent)
-{
-	destroyBloomTargets();
-	const uint32_t width = std::max(1u, extent.width / 2);
-	const uint32_t height = std::max(1u, extent.height / 2);
-	bloomMipCount = std::min<uint32_t>(kBloomMaxMips, 1 + static_cast<uint32_t>(std::floor(std::log2(static_cast<float>(std::min(width, height))))));
-	bloomImage = vkutil::createImageWithMips(device, allocator, VkExtent3D{ width, height, 1 }, VK_FORMAT_R16G16B16A16_SFLOAT,
-		VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, bloomMipCount);
-	for (uint32_t mip = 0; mip < bloomMipCount; mip++) {
-		VkImageViewCreateInfo viewInfo = vkinit::imageViewCreateInfo(VK_FORMAT_R16G16B16A16_SFLOAT, bloomImage.image, VK_IMAGE_ASPECT_COLOR_BIT);
-		viewInfo.subresourceRange.baseMipLevel = mip;
-		VK_CHECK(vkCreateImageView(device, &viewInfo, nullptr, &bloomViews[mip]));
-	}
-}
-
-void VulkanEngine::destroyBloomTargets()
-{
-	for (VkImageView& view : bloomViews) {
-		if (view != VK_NULL_HANDLE) {
-			vkutil::deferDestroyImage(VK_NULL_HANDLE, view, VK_NULL_HANDLE);
-			view = VK_NULL_HANDLE;
-		}
-	}
-	bloomImage = {};
-	bloomMipCount = 0;
+	bloomPass.resize(device, allocator, extent);
 }
 
 void VulkanEngine::writeDrawImageDescriptor()
@@ -1583,7 +1353,7 @@ void VulkanEngine::initPipelines()
     // COMPUTE PIPELINES
     initBackgroundPipelines();
     initPostProcessPipeline();
-    initBloomPipeline();
+    bloomPass.init(device, vkCmdPushDescriptorSetKHR);
 
     meshPipelines.buildPipelines(this);
     editorGuides.init(device, gpuSceneDataDescriptorLayout, drawImage.imageFormat, depthImage.imageFormat);
@@ -1713,33 +1483,13 @@ void MeshPipelines::buildPipelines(VulkanEngine* engine)
 }
 
 void VulkanEngine::initPostProcessPipeline() {
-	VkDescriptorSetLayoutBinding drawBind{};
-	drawBind.binding = 0;
-	drawBind.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-	drawBind.descriptorCount = 1;
-	drawBind.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-	VkDescriptorSetLayoutBinding postBind{};
-	postBind.binding = 1;
-	postBind.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-	postBind.descriptorCount = 1;
-	postBind.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-	VkDescriptorSetLayoutBinding bloomBind{};
-	bloomBind.binding = 2;
-	bloomBind.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-	bloomBind.descriptorCount = 1;
-	bloomBind.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-	VkDescriptorSetLayoutBinding bindings[] = { drawBind, postBind, bloomBind };
-
-	VkDescriptorSetLayoutCreateInfo layoutInfo{};
-	layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-	layoutInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR; 
-	layoutInfo.bindingCount = 3;
-	layoutInfo.pBindings = bindings;
-
-	VK_CHECK(vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &postProcessImageLayout));
+	// Pushed per dispatch: the HDR draw image, the tonemapped output, and the bloom image.
+	DescriptorLayoutBuilder builder;
+	builder.addBinding(0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
+	builder.addBinding(1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
+	builder.addBinding(2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
+	postProcessImageLayout = builder.build(device, VK_SHADER_STAGE_COMPUTE_BIT, nullptr,
+		VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR);
 
 	VkPipelineLayoutCreateInfo pipelineLayoutInfo = vkinit::pipelineLayoutCreateInfo();
 	pipelineLayoutInfo.setLayoutCount = 1;
@@ -1754,47 +1504,6 @@ void VulkanEngine::initPostProcessPipeline() {
 	VK_CHECK(vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &postProcessPipelineLayout));
 
 	postProcessPipeline = vkutil::createComputePipeline(device, "post_process.comp", postProcessPipelineLayout);
-}
-
-void VulkanEngine::initBloomPipeline()
-{
-	VkSamplerCreateInfo samplerInfo{ .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
-	samplerInfo.magFilter = VK_FILTER_LINEAR;
-	samplerInfo.minFilter = VK_FILTER_LINEAR;
-	samplerInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
-	samplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-	samplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-	samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-	VK_CHECK(vkCreateSampler(device, &samplerInfo, nullptr, &bloomSampler));
-
-	VkDescriptorSetLayoutBinding bindings[2]{};
-	bindings[0].binding = 0;
-	bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-	bindings[0].descriptorCount = 1;
-	bindings[0].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-	bindings[1].binding = 1;
-	bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-	bindings[1].descriptorCount = 1;
-	bindings[1].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-	VkDescriptorSetLayoutCreateInfo layoutInfo{ .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
-	layoutInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
-	layoutInfo.bindingCount = 2;
-	layoutInfo.pBindings = bindings;
-	VK_CHECK(vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &bloomDescriptorLayout));
-
-	VkPushConstantRange pushRange{};
-	pushRange.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-	pushRange.offset = 0;
-	pushRange.size = sizeof(GPUBloomPushConstants);
-	VkPipelineLayoutCreateInfo pipelineLayoutInfo = vkinit::pipelineLayoutCreateInfo();
-	pipelineLayoutInfo.setLayoutCount = 1;
-	pipelineLayoutInfo.pSetLayouts = &bloomDescriptorLayout;
-	pipelineLayoutInfo.pushConstantRangeCount = 1;
-	pipelineLayoutInfo.pPushConstantRanges = &pushRange;
-	VK_CHECK(vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &bloomPipelineLayout));
-
-	bloomPipeline = vkutil::createComputePipeline(device, "bloom.comp", bloomPipelineLayout);
 }
 
 void VulkanEngine::handleImGui(Camera& camera) {
