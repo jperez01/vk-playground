@@ -218,8 +218,8 @@ public:
     GPUSceneData sceneData;
     // Multipliers for imported lights, per kind: file intensities differ by orders of magnitude between directional
     // (irradiance) and point/spot (intensity at 1 m, scaled by the file's units squared).
-    float importedDirectionalScale { 0.0005f };
-    float importedPunctualScale { 0.0001f };
+    float importedDirectionalScale { 0.005f };
+    float importedPunctualScale { 0.00001f };
     uint32_t enabledLightCount { 0 };   // enabled scene lights last frame, before the MAX_SCENE_LIGHTS cap
     float exposure { 1.f };                                // linear multiplier applied before tone mapping
     uint32_t tonemapOperator { TONEMAP_ACES };             // TONEMAP_*
@@ -227,6 +227,12 @@ public:
     float shadowDistance { 4000.f };    // world units from the camera that the cascades cover
     float shadowNormalBias { 1.5f };    // receiver offset along the normal, in shadow texels
     float shadowDepthBias { 1.5f };     // constant depth bias, in shadow texels along the light direction
+    bool bloomEnabled { true };
+    float bloomIntensity { 0.1f };      // bloom added to the HDR color before tone mapping
+    float bloomThreshold { 1.0f };      // scene-linear brightness above which pixels glow
+    bool bloomActive() const { return bloomEnabled && bloomIntensity > 0.f; }
+    bool emissiveLightsEnabled { true }; // point lights generated from emissive surfaces at import
+    float importedEmissiveScale { 25.f }; // multiplies their intensity (emissive radiance is limited to ~1; real lamps are not)
     bool sunEnabled { true };           // the editor sun (sunlight color/direction); off leaves only scene lights
 
     EngineStats stats;
@@ -301,6 +307,15 @@ private:
     std::array<glm::mat4, SHADOW_CASCADE_COUNT> shadowViewProj {};
     bool shadowPassActive { false }; // this frame renders sun shadows
 
+    static constexpr uint32_t kBloomMaxMips = 6;
+    AllocatedImage bloomImage;                                // half resolution, kBloomMaxMips mips
+    std::array<VkImageView, kBloomMaxMips> bloomViews {};     // one single-mip view per level
+    uint32_t bloomMipCount { 0 };
+    VkSampler bloomSampler { VK_NULL_HANDLE };
+    VkPipeline bloomPipeline { VK_NULL_HANDLE };
+    VkPipelineLayout bloomPipelineLayout { VK_NULL_HANDLE };
+    VkDescriptorSetLayout bloomDescriptorLayout { VK_NULL_HANDLE };
+
     // Rebuilds the GpuScene and records its upload; frames in flight keep the old buffers and each slot rebinds on its turn.
     void rebuildGpuScene(VkCommandBuffer cmd);
     // Rebinds `slot`'s object and cull descriptors to the current GpuScene buffers if they are stale. The slot must be idle.
@@ -337,6 +352,10 @@ private:
     void initBackgroundPipelines();
 	void initPostProcessPipeline();
     void initShadowResources();
+    void initBloomPipeline();
+    void createBloomTargets(VkExtent2D extent);
+    void destroyBloomTargets();
+    void recordBloomPass(VkCommandBuffer cmd);
     void updateShadowCascades();
     void recordShadowPass(VkCommandBuffer cmd);
 

@@ -388,6 +388,10 @@ void drawBackground(VulkanEngine& engine)
         if (ImGui::Combo("Operator", &tonemapOperator, "ACES\0Khronos Neutral\0Reinhard\0")) {
             engine.tonemapOperator = static_cast<uint32_t>(tonemapOperator);
         }
+        ImGui::SeparatorText("Bloom");
+        ImGui::Checkbox("Enabled##bloom", &engine.bloomEnabled);
+        ImGui::DragFloat("Intensity##bloom", &engine.bloomIntensity, 0.005f, 0.f, 4.f, "%.3f");
+        ImGui::DragFloat("Threshold", &engine.bloomThreshold, 0.01f, 0.f, 16.f, "%.2f");
     }
     ImGui::End();
 }
@@ -406,7 +410,43 @@ void drawLights(VulkanEngine& engine)
             ImGuiSliderFlags_Logarithmic);
         ImGui::DragFloat("Point/spot scale", &engine.importedPunctualScale, 0.00001f, 0.f, 100.f, "%.6f",
             ImGuiSliderFlags_Logarithmic);
+        ImGui::Checkbox("Emissive lights", &engine.emissiveLightsEnabled);
+        ImGui::DragFloat("Emissive scale", &engine.importedEmissiveScale, 1.f, 0.f, 1e6f, "%.1f", ImGuiSliderFlags_Logarithmic);
         ImGui::Text("Uploaded %u of %u enabled (max %d)", engine.sceneData.lightCount, engine.enabledLightCount, MAX_SCENE_LIGHTS);
+
+        const auto drawLight = [](SceneLight& light, size_t index) {
+            const char* typeName = light.type == LightType::Directional ? "Directional"
+                : light.type == LightType::Point ? "Point" : "Spot";
+            ImGui::PushID(static_cast<int>(index));
+            if (ImGui::TreeNode("light", "%s [%s]", light.name.c_str(), typeName)) {
+                ImGui::Checkbox("Enabled", &light.enabled);
+                ImGui::ColorEdit3("Color", &light.color.x);
+                ImGui::DragFloat("Intensity", &light.intensity, 1.f, 0.f, 1e6f);
+                if (light.type != LightType::Directional) {
+                    ImGui::DragFloat("Range (m)", &light.range, 0.1f, 0.01f, 1000.f);
+                }
+                if (light.type == LightType::Spot) {
+                    ImGui::SliderAngle("Inner cone", &light.innerConeAngle, 0.f, 90.f);
+                    ImGui::SliderAngle("Outer cone", &light.outerConeAngle, 0.f, 90.f);
+                    light.innerConeAngle = std::min(light.innerConeAngle, light.outerConeAngle);
+                }
+                if (light.type != LightType::Directional)
+                    ImGui::Text("Position %.1f %.1f %.1f", light.position.x, light.position.y, light.position.z);
+                if (light.type != LightType::Point) {
+                    // Edited as pitch (negative points down) and yaw around +Y, so the direction stays normalized.
+                    const glm::vec3 direction = glm::normalize(light.direction);
+                    float pitch = std::asin(std::clamp(direction.y, -1.f, 1.f));
+                    float yaw = std::atan2(direction.z, direction.x);
+                    const bool pitchChanged = ImGui::SliderAngle("Pitch", &pitch, -90.f, 90.f);
+                    const bool yawChanged = ImGui::SliderAngle("Yaw", &yaw, -180.f, 180.f);
+                    if (pitchChanged || yawChanged) {
+                        light.direction = glm::vec3(std::cos(pitch) * std::cos(yaw), std::sin(pitch), std::cos(pitch) * std::sin(yaw));
+                    }
+                }
+                ImGui::TreePop();
+            }
+            ImGui::PopID();
+        };
 
         bool any = false;
         for (const auto& file : state.files) {
@@ -416,39 +456,19 @@ void drawLights(VulkanEngine& engine)
             ImGui::PushID(file.path.c_str());
             const std::string fileName = std::filesystem::path(file.path).filename().string();
             if (ImGui::TreeNodeEx("file", ImGuiTreeNodeFlags_DefaultOpen, "%s (%zu)", fileName.c_str(), scene->lights.size())) {
+                size_t emissiveCount = 0;
                 for (size_t i = 0; i < scene->lights.size(); i++) {
-                    SceneLight& light = scene->lights[i];
-                    const char* typeName = light.type == LightType::Directional ? "Directional"
-                        : light.type == LightType::Point ? "Point" : "Spot";
-                    ImGui::PushID(static_cast<int>(i));
-                    if (ImGui::TreeNode("light", "%s [%s]", light.name.c_str(), typeName)) {
-                        ImGui::Checkbox("Enabled", &light.enabled);
-                        ImGui::ColorEdit3("Color", &light.color.x);
-                        ImGui::DragFloat("Intensity", &light.intensity, 1.f, 0.f, 1e6f);
-                        if (light.type != LightType::Directional) {
-                            ImGui::DragFloat("Range (m)", &light.range, 0.1f, 0.01f, 1000.f);
-                        }
-                        if (light.type == LightType::Spot) {
-                            ImGui::SliderAngle("Inner cone", &light.innerConeAngle, 0.f, 90.f);
-                            ImGui::SliderAngle("Outer cone", &light.outerConeAngle, 0.f, 90.f);
-                            light.innerConeAngle = std::min(light.innerConeAngle, light.outerConeAngle);
-                        }
-                        if (light.type != LightType::Directional)
-                            ImGui::Text("Position %.1f %.1f %.1f", light.position.x, light.position.y, light.position.z);
-                        if (light.type != LightType::Point) {
-                            // Edited as pitch (negative points down) and yaw around +Y, so the direction stays normalized.
-                            const glm::vec3 direction = glm::normalize(light.direction);
-                            float pitch = std::asin(std::clamp(direction.y, -1.f, 1.f));
-                            float yaw = std::atan2(direction.z, direction.x);
-                            const bool pitchChanged = ImGui::SliderAngle("Pitch", &pitch, -90.f, 90.f);
-                            const bool yawChanged = ImGui::SliderAngle("Yaw", &yaw, -180.f, 180.f);
-                            if (pitchChanged || yawChanged) {
-                                light.direction = glm::vec3(std::cos(pitch) * std::cos(yaw), std::sin(pitch), std::cos(pitch) * std::sin(yaw));
-                            }
-                        }
-                        ImGui::TreePop();
+                    if (scene->lights[i].emissive) {
+                        emissiveCount++;
+                        continue;
                     }
-                    ImGui::PopID();
+                    drawLight(scene->lights[i], i);
+                }
+                if (emissiveCount > 0 && ImGui::TreeNode("emissive", "Emissive lights (%zu)", emissiveCount)) {
+                    for (size_t i = 0; i < scene->lights.size(); i++) {
+                        if (scene->lights[i].emissive) drawLight(scene->lights[i], i);
+                    }
+                    ImGui::TreePop();
                 }
                 ImGui::TreePop();
             }

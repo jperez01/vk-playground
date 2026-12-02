@@ -163,6 +163,7 @@ void VulkanEngine::cleanup()
 	drawImage = {};
 	depthImage = {};
 	for (auto& shadowMap : shadowMaps) shadowMap = {};
+	destroyBloomTargets();
 	postProcessingImage = {};
 	whiteImage = {};
 	blackImage = {};
@@ -210,6 +211,10 @@ void VulkanEngine::cleanup()
 	vkDestroyPipelineLayout(device, postProcessPipelineLayout, nullptr);
 	vkDestroyPipeline(device, shadowPipeline, nullptr);
 	vkDestroyPipelineLayout(device, shadowPipelineLayout, nullptr);
+	vkDestroyPipeline(device, bloomPipeline, nullptr);
+	vkDestroyPipelineLayout(device, bloomPipelineLayout, nullptr);
+	vkDestroyDescriptorSetLayout(device, bloomDescriptorLayout, nullptr);
+	vkDestroySampler(device, bloomSampler, nullptr);
 
 	vkDestroyDescriptorPool(device, globalDescriptorAllocator.pool, nullptr);
 	vkDestroyDescriptorPool(device, imguiPool, nullptr);
@@ -428,6 +433,67 @@ void VulkanEngine::recordGeometryPass(VkCommandBuffer cmd)
 	gpuProfiler.end(cmd, slot, GpuPass::Geometry);
 }
 
+// Builds the bloom chain from the draw image: threshold and downsample through the mips, then upsample back up,
+// adding each level into the next larger one. The result is bloom mip 0, sampled by the tonemap pass.
+void VulkanEngine::recordBloomPass(VkCommandBuffer cmd)
+{
+	// The tonemap pass always binds the bloom image, so it is transitioned even when bloom is off.
+	vkutil::transitionImage(cmd, bloomImage.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+		VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT,
+		VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_SHADER_READ_BIT);
+	if (!bloomActive()) return;
+
+	std::array<VkExtent2D, kBloomMaxMips> valid{};
+	valid[0] = { std::max(1u, drawExtent.width / 2), std::max(1u, drawExtent.height / 2) };
+	for (uint32_t mip = 1; mip < bloomMipCount; mip++) {
+		valid[mip] = { std::max(1u, valid[mip - 1].width / 2), std::max(1u, valid[mip - 1].height / 2) };
+	}
+	auto allocated = [&](uint32_t mip) {
+		return VkExtent2D{ std::max(1u, bloomImage.imageExtent.width >> mip), std::max(1u, bloomImage.imageExtent.height >> mip) };
+	};
+
+	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bloomPipeline);
+	auto dispatch = [&](VkImageView source, VkExtent2D sourceValid, VkExtent2D sourceAllocated,
+		VkImageView destination, VkExtent2D destinationValid, uint32_t mode) {
+		GPUBloomPushConstants constants{};
+		constants.srcScaleX = static_cast<float>(sourceValid.width) / static_cast<float>(sourceAllocated.width);
+		constants.srcScaleY = static_cast<float>(sourceValid.height) / static_cast<float>(sourceAllocated.height);
+		constants.dstWidth = destinationValid.width;
+		constants.dstHeight = destinationValid.height;
+		constants.threshold = bloomThreshold;
+		constants.mode = mode;
+		vkCmdPushConstants(cmd, bloomPipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(constants), &constants);
+
+		VkDescriptorImageInfo sourceInfo{ .sampler = bloomSampler, .imageView = source, .imageLayout = VK_IMAGE_LAYOUT_GENERAL };
+		VkDescriptorImageInfo destinationInfo{ .sampler = VK_NULL_HANDLE, .imageView = destination, .imageLayout = VK_IMAGE_LAYOUT_GENERAL };
+		VkWriteDescriptorSet writes[2] = {};
+		writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+		writes[0].dstBinding = 0;
+		writes[0].descriptorCount = 1;
+		writes[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+		writes[0].pImageInfo = &sourceInfo;
+		writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+		writes[1].dstBinding = 1;
+		writes[1].descriptorCount = 1;
+		writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+		writes[1].pImageInfo = &destinationInfo;
+		vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bloomPipelineLayout, 0, 2, writes);
+		vkCmdDispatch(cmd, (destinationValid.width + 7) / 8, (destinationValid.height + 7) / 8, 1);
+		// Every dispatch reads what the previous one wrote.
+		vkutil::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+			VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+	};
+
+	dispatch(drawImage.imageView, drawExtent, VkExtent2D{ drawImage.imageExtent.width, drawImage.imageExtent.height },
+		bloomViews[0], valid[0], BLOOM_MODE_PREFILTER);
+	for (uint32_t mip = 1; mip < bloomMipCount; mip++) {
+		dispatch(bloomViews[mip - 1], valid[mip - 1], allocated(mip - 1), bloomViews[mip], valid[mip], BLOOM_MODE_DOWN);
+	}
+	for (uint32_t mip = bloomMipCount - 1; mip-- > 0;) {
+		dispatch(bloomViews[mip + 1], valid[mip + 1], allocated(mip + 1), bloomViews[mip], valid[mip], BLOOM_MODE_UP);
+	}
+}
+
 // Tonemaps the draw image into the post processing image with a compute dispatch.
 void VulkanEngine::recordTonemapPass(VkCommandBuffer cmd)
 {
@@ -443,14 +509,25 @@ void VulkanEngine::recordTonemapPass(VkCommandBuffer cmd)
 		VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
 		VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
 
+	recordBloomPass(cmd);
+
 	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, postProcessPipeline);
-	const GPUTonemapPushConstants tonemapConstants{ exposure, tonemapOperator, 0, 0 };
+	GPUTonemapPushConstants tonemapConstants{};
+	tonemapConstants.exposure = exposure;
+	tonemapConstants.tonemapOperator = tonemapOperator;
+	tonemapConstants.bloomIntensity = bloomActive() ? bloomIntensity : 0.f;
+	// Bloom covers the draw extent at half size: uv = (texel + 0.5) * (valid bloom size / allocated size) / draw extent.
+	tonemapConstants.bloomUvPerTexelX = static_cast<float>(std::max(1u, drawExtent.width / 2))
+		/ static_cast<float>(bloomImage.imageExtent.width) / static_cast<float>(drawExtent.width);
+	tonemapConstants.bloomUvPerTexelY = static_cast<float>(std::max(1u, drawExtent.height / 2))
+		/ static_cast<float>(bloomImage.imageExtent.height) / static_cast<float>(drawExtent.height);
 	vkCmdPushConstants(cmd, postProcessPipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(tonemapConstants), &tonemapConstants);
 
 	VkDescriptorImageInfo drawInfo{ .sampler = VK_NULL_HANDLE, .imageView = drawImage.imageView, .imageLayout = VK_IMAGE_LAYOUT_GENERAL };
 	VkDescriptorImageInfo postInfo{ .sampler = VK_NULL_HANDLE, .imageView = postProcessingImage.imageView, .imageLayout = VK_IMAGE_LAYOUT_GENERAL };
+	VkDescriptorImageInfo bloomInfo{ .sampler = bloomSampler, .imageView = bloomViews[0], .imageLayout = VK_IMAGE_LAYOUT_GENERAL };
 
-	VkWriteDescriptorSet writes[2] = {};
+	VkWriteDescriptorSet writes[3] = {};
 	writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
 	writes[0].dstBinding = 0;
 	writes[0].descriptorCount = 1;
@@ -463,7 +540,13 @@ void VulkanEngine::recordTonemapPass(VkCommandBuffer cmd)
 	writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
 	writes[1].pImageInfo = &postInfo;
 
-	vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, postProcessPipelineLayout, 0, 2, writes);
+	writes[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+	writes[2].dstBinding = 2;
+	writes[2].descriptorCount = 1;
+	writes[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+	writes[2].pImageInfo = &bloomInfo;
+
+	vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, postProcessPipelineLayout, 0, 3, writes);
 
 	vkCmdDispatch(cmd, (uint32_t)std::ceil(drawExtent.width / 16.0), (uint32_t)std::ceil(drawExtent.height / 16.0), 1);
 
@@ -727,13 +810,13 @@ void recordMeshPasses(VkCommandBuffer cmd, VkDescriptorSet globalDescriptor, con
 
 namespace {
 
-GPULight toGpuLight(const SceneLight& light, float unitsPerMeter, float directionalScale, float punctualScale)
+GPULight toGpuLight(const SceneLight& light, float unitsPerMeter, float importedScale)
 {
     // Intensity is defined per meter^2; shader distances are world units.
     const bool directional = light.type == LightType::Directional;
     const float radiusScale = directional ? 1.f : unitsPerMeter * unitsPerMeter;
     GPULight out {};
-    out.color = light.color * light.intensity * (directional ? directionalScale : punctualScale) * radiusScale;
+    out.color = light.color * light.intensity * importedScale * radiusScale;
     out.position = light.position;
     out.direction = glm::normalize(light.direction);
     out.type = static_cast<uint32_t>(light.type);
@@ -752,11 +835,11 @@ GPULight toGpuLight(const SceneLight& light, float unitsPerMeter, float directio
 
 // Calls fn(light, unitsPerMeter) for every enabled scene light, in the order they are uploaded.
 template <class F>
-void forEachEnabledLight(const std::unordered_map<std::string, std::shared_ptr<LoadedScene>>& scenes, F&& fn)
+void forEachEnabledLight(const std::unordered_map<std::string, std::shared_ptr<LoadedScene>>& scenes, bool includeEmissive, F&& fn)
 {
     for (const auto& [key, scene] : scenes) {
         for (const SceneLight& light : scene->lights) {
-            if (light.enabled) fn(light, scene->unitsPerMeter);
+            if (light.enabled && (includeEmissive || !light.emissive)) fn(light, scene->unitsPerMeter);
         }
     }
 }
@@ -769,9 +852,11 @@ void VulkanEngine::writeSceneData()
 
     auto* lightsOut = static_cast<GPULight*>(frame.lightBuffer.info.pMappedData);
     uint32_t enabled = 0, count = 0;
-    forEachEnabledLight(loadedScenes, [&](const SceneLight& light, float unitsPerMeter) {
+    forEachEnabledLight(loadedScenes, emissiveLightsEnabled, [&](const SceneLight& light, float unitsPerMeter) {
         enabled++;
-        if (count < MAX_SCENE_LIGHTS) lightsOut[count++] = toGpuLight(light, unitsPerMeter, importedDirectionalScale, importedPunctualScale);
+        const float scale = light.emissive ? importedEmissiveScale
+            : light.type == LightType::Directional ? importedDirectionalScale : importedPunctualScale;
+        if (count < MAX_SCENE_LIGHTS) lightsOut[count++] = toGpuLight(light, unitsPerMeter, scale);
     });
     enabledLightCount = enabled;
     sceneData.lightCount = count;
@@ -839,7 +924,7 @@ void VulkanEngine::updateShadowCascades()
     bool haveCaster = sunEnabled;
     if (!sunEnabled) {
         int index = 0;
-        forEachEnabledLight(loadedScenes, [&](const SceneLight& light, float) {
+        forEachEnabledLight(loadedScenes, emissiveLightsEnabled, [&](const SceneLight& light, float) {
             if (!haveCaster && index < MAX_SCENE_LIGHTS && light.type == LightType::Directional) {
                 haveCaster = true;
                 casterIndex = index;
@@ -1175,6 +1260,34 @@ void VulkanEngine::createRenderTargets(VkExtent2D extent)
 
 	postProcessingImage = vkutil::createImage(device, allocator, size, VK_FORMAT_R16G16B16A16_SFLOAT,
 		VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, false);
+	createBloomTargets(extent);
+}
+
+void VulkanEngine::createBloomTargets(VkExtent2D extent)
+{
+	destroyBloomTargets();
+	const uint32_t width = std::max(1u, extent.width / 2);
+	const uint32_t height = std::max(1u, extent.height / 2);
+	bloomMipCount = std::min<uint32_t>(kBloomMaxMips, 1 + static_cast<uint32_t>(std::floor(std::log2(static_cast<float>(std::min(width, height))))));
+	bloomImage = vkutil::createImageWithMips(device, allocator, VkExtent3D{ width, height, 1 }, VK_FORMAT_R16G16B16A16_SFLOAT,
+		VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, bloomMipCount);
+	for (uint32_t mip = 0; mip < bloomMipCount; mip++) {
+		VkImageViewCreateInfo viewInfo = vkinit::imageViewCreateInfo(VK_FORMAT_R16G16B16A16_SFLOAT, bloomImage.image, VK_IMAGE_ASPECT_COLOR_BIT);
+		viewInfo.subresourceRange.baseMipLevel = mip;
+		VK_CHECK(vkCreateImageView(device, &viewInfo, nullptr, &bloomViews[mip]));
+	}
+}
+
+void VulkanEngine::destroyBloomTargets()
+{
+	for (VkImageView& view : bloomViews) {
+		if (view != VK_NULL_HANDLE) {
+			vkutil::deferDestroyImage(VK_NULL_HANDLE, view, VK_NULL_HANDLE);
+			view = VK_NULL_HANDLE;
+		}
+	}
+	bloomImage = {};
+	bloomMipCount = 0;
 }
 
 void VulkanEngine::writeDrawImageDescriptor()
@@ -1470,6 +1583,7 @@ void VulkanEngine::initPipelines()
     // COMPUTE PIPELINES
     initBackgroundPipelines();
     initPostProcessPipeline();
+    initBloomPipeline();
 
     meshPipelines.buildPipelines(this);
     editorGuides.init(device, gpuSceneDataDescriptorLayout, drawImage.imageFormat, depthImage.imageFormat);
@@ -1611,12 +1725,18 @@ void VulkanEngine::initPostProcessPipeline() {
 	postBind.descriptorCount = 1;
 	postBind.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
 
-	VkDescriptorSetLayoutBinding bindings[] = { drawBind, postBind };
+	VkDescriptorSetLayoutBinding bloomBind{};
+	bloomBind.binding = 2;
+	bloomBind.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+	bloomBind.descriptorCount = 1;
+	bloomBind.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+
+	VkDescriptorSetLayoutBinding bindings[] = { drawBind, postBind, bloomBind };
 
 	VkDescriptorSetLayoutCreateInfo layoutInfo{};
 	layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
 	layoutInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR; 
-	layoutInfo.bindingCount = 2;
+	layoutInfo.bindingCount = 3;
 	layoutInfo.pBindings = bindings;
 
 	VK_CHECK(vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &postProcessImageLayout));
@@ -1634,6 +1754,47 @@ void VulkanEngine::initPostProcessPipeline() {
 	VK_CHECK(vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &postProcessPipelineLayout));
 
 	postProcessPipeline = vkutil::createComputePipeline(device, "post_process.comp", postProcessPipelineLayout);
+}
+
+void VulkanEngine::initBloomPipeline()
+{
+	VkSamplerCreateInfo samplerInfo{ .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
+	samplerInfo.magFilter = VK_FILTER_LINEAR;
+	samplerInfo.minFilter = VK_FILTER_LINEAR;
+	samplerInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+	samplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+	samplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+	samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+	VK_CHECK(vkCreateSampler(device, &samplerInfo, nullptr, &bloomSampler));
+
+	VkDescriptorSetLayoutBinding bindings[2]{};
+	bindings[0].binding = 0;
+	bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+	bindings[0].descriptorCount = 1;
+	bindings[0].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+	bindings[1].binding = 1;
+	bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+	bindings[1].descriptorCount = 1;
+	bindings[1].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+
+	VkDescriptorSetLayoutCreateInfo layoutInfo{ .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
+	layoutInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
+	layoutInfo.bindingCount = 2;
+	layoutInfo.pBindings = bindings;
+	VK_CHECK(vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &bloomDescriptorLayout));
+
+	VkPushConstantRange pushRange{};
+	pushRange.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+	pushRange.offset = 0;
+	pushRange.size = sizeof(GPUBloomPushConstants);
+	VkPipelineLayoutCreateInfo pipelineLayoutInfo = vkinit::pipelineLayoutCreateInfo();
+	pipelineLayoutInfo.setLayoutCount = 1;
+	pipelineLayoutInfo.pSetLayouts = &bloomDescriptorLayout;
+	pipelineLayoutInfo.pushConstantRangeCount = 1;
+	pipelineLayoutInfo.pPushConstantRanges = &pushRange;
+	VK_CHECK(vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &bloomPipelineLayout));
+
+	bloomPipeline = vkutil::createComputePipeline(device, "bloom.comp", bloomPipelineLayout);
 }
 
 void VulkanEngine::handleImGui(Camera& camera) {

@@ -6,6 +6,9 @@ Texture2D<float4> drawImage;
 [[vk::binding(1, 0)]] 
 RWTexture2D<float4> postProcessingImage;
 
+[[vk::binding(2, 0)]]
+Sampler2D bloomTexture;
+
 [[vk::push_constant]] ConstantBuffer<GPUTonemapPushConstants> tonemap;
 
 // ACES filmic curve (Stephen Hill's fit of the RRT+ODT): rolls highlights off and keeps saturation.
@@ -57,8 +60,13 @@ void main(uint3 threadId : SV_DispatchThreadID)
     postProcessingImage.GetDimensions(width, height);
     if (texelCoord.x >= width || texelCoord.y >= height) { return; }
 
-    // Read HDR color
-    float3 color = drawImage[texelCoord].rgb * tonemap.exposure;
+    // Read HDR color; bloom is added before exposure and tone mapping.
+    float3 color = drawImage[texelCoord].rgb;
+    if (tonemap.bloomIntensity > 0.0f) {
+        float2 bloomUv = (float2(texelCoord) + 0.5f) * float2(tonemap.bloomUvPerTexelX, tonemap.bloomUvPerTexelY);
+        color += bloomTexture.SampleLevel(bloomUv, 0.0f).rgb * tonemap.bloomIntensity;
+    }
+    color *= tonemap.exposure;
 
     // 1. Tone mapping
     if (tonemap.tonemapOperator == TONEMAP_ACES) color = tonemapACES(color);

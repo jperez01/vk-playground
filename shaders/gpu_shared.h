@@ -79,10 +79,30 @@ struct GPUCullPushConstants {
 #define TONEMAP_KHRONOS_NEUTRAL       1
 #define TONEMAP_REINHARD              2
 
-// Tonemap pass push constants: the HDR color is multiplied by `exposure` before the operator.
+// Tonemap pass push constants: bloom is added to the HDR color, which is then multiplied by `exposure`.
 struct GPUTonemapPushConstants {
     float exposure;
     GPU_UINT tonemapOperator; // TONEMAP_*
+    float bloomIntensity;     // 0: bloom is not sampled
+    GPU_UINT padding0;
+    float bloomUvPerTexelX;   // bloom uv per draw-image texel (maps the draw extent onto the valid bloom region)
+    float bloomUvPerTexelY;
+    GPU_UINT padding1;
+    GPU_UINT padding2;
+};
+
+#define BLOOM_MODE_PREFILTER          0
+#define BLOOM_MODE_DOWN               1
+#define BLOOM_MODE_UP                 2
+
+// Bloom pass push constants. One dispatch fills a mip of the bloom image from the previous one (or the draw image).
+struct GPUBloomPushConstants {
+    float srcScaleX;          // source uv scale: valid source region / allocated source size
+    float srcScaleY;
+    GPU_UINT dstWidth;        // valid destination region
+    GPU_UINT dstHeight;
+    float threshold;          // PREFILTER: brightness below this contributes nothing
+    GPU_UINT mode;            // BLOOM_MODE_*
     GPU_UINT padding0;
     GPU_UINT padding1;
 };
@@ -199,7 +219,8 @@ static_assert(offsetof(GPUGLTFMaterial, metallicTexID) == 68);
 static_assert(offsetof(GPUGLTFMaterial, roughnessTexID) == 72);
 static_assert(offsetof(GPUGLTFMaterial, aoTexID) == 76);
 
-static_assert(sizeof(GPUTonemapPushConstants) == 16);
+static_assert(sizeof(GPUTonemapPushConstants) == 32);
+static_assert(sizeof(GPUBloomPushConstants) == 32);
 
 static_assert(sizeof(GPUSceneData) == 624);
 static_assert(offsetof(GPUSceneData, view) == 0);

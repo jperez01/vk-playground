@@ -8,6 +8,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <array>
+#include <string>
 #include <vector>
 
 enum class DdsBlockFormat { BC1, BC2, BC3, BC4, BC5, BC7 };
@@ -34,3 +36,7 @@ std::optional<DdsInfo> parseDds(const unsigned char* header, size_t headerSize, 
 
 // Color data is sampled as sRGB; BC4/BC5 have no sRGB variant and ignore `srgb`.
 VkFormat ddsVkFormat(DdsBlockFormat format, bool srgb);
+
+// Average color of a BC1/BC2/BC3 file, in linear space, read from its smallest mip. Nothing for other formats
+// or unreadable files.
+std::optional<std::array<float, 3>> ddsAverageLinearColor(const std::string& path);

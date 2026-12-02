@@ -1,3 +1,5 @@
+#include <cmath>
+#include <fstream>
 #include "dds.h"
 
 #include <algorithm>
@@ -119,4 +121,56 @@ VkFormat ddsVkFormat(DdsBlockFormat format, bool srgb)
     case DdsBlockFormat::BC7: return srgb ? VK_FORMAT_BC7_SRGB_BLOCK : VK_FORMAT_BC7_UNORM_BLOCK;
     }
     return VK_FORMAT_UNDEFINED;
+}
+
+std::optional<std::array<float, 3>> ddsAverageLinearColor(const std::string& path)
+{
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    if (!file) return std::nullopt;
+    const size_t fileSize = static_cast<size_t>(file.tellg());
+
+    unsigned char header[DDS_MAX_HEADER_SIZE];
+    const size_t headerSize = std::min(fileSize, DDS_MAX_HEADER_SIZE);
+    file.seekg(0);
+    file.read(reinterpret_cast<char*>(header), static_cast<std::streamsize>(headerSize));
+    const auto info = parseDds(header, headerSize, fileSize);
+    if (!info || info->mips.empty()) return std::nullopt;
+    // Only the BC1/BC2/BC3 color block is decoded here.
+    if (info->format != DdsBlockFormat::BC1 && info->format != DdsBlockFormat::BC2 && info->format != DdsBlockFormat::BC3) {
+        return std::nullopt;
+    }
+
+    // The smallest mip is at most one 4x4 block; its texels are the image's (box filtered) average.
+    const DdsMip& smallest = info->mips.back();
+    const size_t colorOffset = smallest.offset + (info->format == DdsBlockFormat::BC1 ? 0 : 8);
+    unsigned char block[8];
+    file.seekg(static_cast<std::streamoff>(colorOffset));
+    file.read(reinterpret_cast<char*>(block), sizeof(block));
+    if (!file) return std::nullopt;
+
+    auto unpack565 = [](uint16_t c) {
+        return std::array<float, 3>{ float((c >> 11) & 31) / 31.f, float((c >> 5) & 63) / 63.f, float(c & 31) / 31.f };
+    };
+    uint16_t c0, c1;
+    std::memcpy(&c0, block, 2);
+    std::memcpy(&c1, block + 2, 2);
+    const auto p0 = unpack565(c0);
+    const auto p1 = unpack565(c1);
+    std::array<float, 3> palette[4] = { p0, p1, {}, {} };
+    const bool fourColor = info->format != DdsBlockFormat::BC1 || c0 > c1;
+    for (int i = 0; i < 3; i++) {
+        palette[2][i] = fourColor ? (2.f * p0[i] + p1[i]) / 3.f : (p0[i] + p1[i]) * 0.5f;
+        palette[3][i] = fourColor ? (p0[i] + 2.f * p1[i]) / 3.f : 0.f;
+    }
+
+    uint32_t indices;
+    std::memcpy(&indices, block + 4, 4);
+    std::array<float, 3> sum{};
+    for (int pixel = 0; pixel < 16; pixel++) {
+        const auto& color = palette[(indices >> (2 * pixel)) & 3];
+        for (int i = 0; i < 3; i++) sum[i] += color[i];
+    }
+    // Texture data is sRGB; the shader sees it linear.
+    for (int i = 0; i < 3; i++) sum[i] = std::pow(sum[i] / 16.f, 2.2f);
+    return sum;
 }
