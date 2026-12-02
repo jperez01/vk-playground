@@ -55,6 +55,7 @@ struct FrameData {
 	VkSemaphore swapchainSemaphore;
 	uint64_t frameTimelineValue {0};
     AllocatedBuffer sceneDataBuffer;
+    AllocatedBuffer lightBuffer;
     VkDescriptorSet globalDescriptor;
 
     VkCommandPool commandPool;
@@ -215,6 +216,8 @@ public:
 	VkSampler defaultSamplerNearest;
 	
     GPUSceneData sceneData;
+    float importedLightScale { 0.0001f }; // multiplies every imported light; Bistro's lights arrive ~100x the editor sun
+    uint32_t enabledLightCount { 0 };   // enabled scene lights last frame, before the MAX_SCENE_LIGHTS cap
 
     EngineStats stats;
     GpuProfiler gpuProfiler;

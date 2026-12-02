@@ -37,6 +37,11 @@
 #define CULL_BINDING_TRANSPARENT_CMDS 8
 // Global (mesh) descriptor set: binding of the per-object storage buffer.
 #define GLOBAL_BINDING_OBJECTS        2
+#define GLOBAL_BINDING_LIGHTS         3
+#define MAX_SCENE_LIGHTS              256
+#define LIGHT_TYPE_DIRECTIONAL        0
+#define LIGHT_TYPE_POINT              1
+#define LIGHT_TYPE_SPOT               2
 #define CULL_WORKGROUP_SIZE           64
 
 // GPUGLTFMaterial::flags
@@ -95,6 +100,20 @@ struct GPUObjectData {
     GPU_BUFFER_PTR(GPUGLTFMaterial) materialBuffer;
 };
 
+// One enabled scene light in world units; color already includes intensity, global scale and the meter conversion.
+struct GPULight {
+    GPU_FLOAT3 position;
+    float range;            // world units
+    GPU_FLOAT3 direction;   // normalized, direction the light travels
+    GPU_UINT type;          // LIGHT_TYPE_*
+    GPU_FLOAT3 color;
+    float spotScale;        // spot cone: saturate(dot(-L, direction) * spotScale + spotOffset)
+    float spotOffset;
+    GPU_UINT padding0;
+    GPU_UINT padding1;
+    GPU_UINT padding2;
+};
+
 struct GPUSceneData {
     GPU_FLOAT4X4 view;
     GPU_FLOAT4X4 proj;
@@ -103,6 +122,10 @@ struct GPUSceneData {
     GPU_FLOAT4 sunlightDirection GPU_HOST_DEFAULT(1.0f, -0.5f, -1.0f, 0.0f); // w: sun power
     GPU_FLOAT4 sunlightColor GPU_HOST_DEFAULT(1.0f, 1.0f, 1.0f, 0.0f);
     GPU_FLOAT4 frustumPlanes[6]; // xyz: inward normal, w: offset; extractFrustumPlanes order
+    GPU_UINT lightCount;
+    GPU_UINT lightPadding0;
+    GPU_UINT lightPadding1;
+    GPU_UINT lightPadding2;
 };
 
 #undef GPU_INT
@@ -135,7 +158,7 @@ static_assert(offsetof(GPUGLTFMaterial, metalRoughTexID) == 36);
 static_assert(offsetof(GPUGLTFMaterial, normalTexID) == 40);
 static_assert(offsetof(GPUGLTFMaterial, flags) == 44);
 
-static_assert(sizeof(GPUSceneData) == 336);
+static_assert(sizeof(GPUSceneData) == 352);
 static_assert(offsetof(GPUSceneData, view) == 0);
 static_assert(offsetof(GPUSceneData, proj) == 64);
 static_assert(offsetof(GPUSceneData, viewproj) == 128);
@@ -143,4 +166,14 @@ static_assert(offsetof(GPUSceneData, ambientColor) == 192);
 static_assert(offsetof(GPUSceneData, sunlightDirection) == 208);
 static_assert(offsetof(GPUSceneData, sunlightColor) == 224);
 static_assert(offsetof(GPUSceneData, frustumPlanes) == 240);
+static_assert(offsetof(GPUSceneData, lightCount) == 336);
+
+static_assert(sizeof(GPULight) == 64);
+static_assert(offsetof(GPULight, position) == 0);
+static_assert(offsetof(GPULight, range) == 12);
+static_assert(offsetof(GPULight, direction) == 16);
+static_assert(offsetof(GPULight, type) == 28);
+static_assert(offsetof(GPULight, color) == 32);
+static_assert(offsetof(GPULight, spotScale) == 44);
+static_assert(offsetof(GPULight, spotOffset) == 48);
 #endif

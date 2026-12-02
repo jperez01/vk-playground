@@ -66,6 +66,7 @@ struct EditorState {
     bool filesOpen = true;
     bool statsOpen = true;
     bool backgroundOpen = true;
+    bool lightsOpen = true;
     bool resetLayout = false;
     bool focusPrimaryPanes = false;
     std::vector<FileEntry> files;
@@ -154,10 +155,11 @@ ImGuiID drawDockspace()
         ImGui::DockBuilderDockWindow("Files / Inspector", right);
         ImGui::DockBuilderDockWindow("Stats", left);
         ImGui::DockBuilderDockWindow("background", right);
+        ImGui::DockBuilderDockWindow("Lights", right);
         ImGui::DockBuilderFinish(id);
         state.focusPrimaryPanes = true;
         if (state.resetLayout) {
-            state.sceneOpen = state.filesOpen = state.statsOpen = state.backgroundOpen = true;
+            state.sceneOpen = state.filesOpen = state.statsOpen = state.backgroundOpen = state.lightsOpen = true;
         }
         state.resetLayout = false;
     }
@@ -382,6 +384,56 @@ void drawBackground(VulkanEngine& engine)
     }
     ImGui::End();
 }
+
+void drawLights(VulkanEngine& engine)
+{
+    if (!state.lightsOpen) return;
+    if (ImGui::Begin("Lights", &state.lightsOpen, ImGuiWindowFlags_NoFocusOnAppearing)) {
+        ImGui::DragFloat("Imported light scale", &engine.importedLightScale, 0.001f, 0.f, 100.f, "%.4f",
+            ImGuiSliderFlags_Logarithmic);
+        ImGui::Text("Uploaded %u of %u enabled (max %d)", engine.sceneData.lightCount, engine.enabledLightCount, MAX_SCENE_LIGHTS);
+
+        bool any = false;
+        for (const auto& file : state.files) {
+            const auto scene = file.scene.lock();
+            if (!scene || scene->lights.empty()) continue;
+            any = true;
+            ImGui::PushID(file.path.c_str());
+            const std::string fileName = std::filesystem::path(file.path).filename().string();
+            if (ImGui::TreeNodeEx("file", ImGuiTreeNodeFlags_DefaultOpen, "%s (%zu)", fileName.c_str(), scene->lights.size())) {
+                for (size_t i = 0; i < scene->lights.size(); i++) {
+                    SceneLight& light = scene->lights[i];
+                    const char* typeName = light.type == LightType::Directional ? "Directional"
+                        : light.type == LightType::Point ? "Point" : "Spot";
+                    ImGui::PushID(static_cast<int>(i));
+                    if (ImGui::TreeNode("light", "%s [%s]", light.name.c_str(), typeName)) {
+                        ImGui::Checkbox("Enabled", &light.enabled);
+                        ImGui::ColorEdit3("Color", &light.color.x);
+                        ImGui::DragFloat("Intensity", &light.intensity, 1.f, 0.f, 1e6f);
+                        if (light.type != LightType::Directional) {
+                            ImGui::DragFloat("Range (m)", &light.range, 0.1f, 0.01f, 1000.f);
+                        }
+                        if (light.type == LightType::Spot) {
+                            ImGui::SliderAngle("Inner cone", &light.innerConeAngle, 0.f, 90.f);
+                            ImGui::SliderAngle("Outer cone", &light.outerConeAngle, 0.f, 90.f);
+                            light.innerConeAngle = std::min(light.innerConeAngle, light.outerConeAngle);
+                        }
+                        if (light.type != LightType::Directional)
+                            ImGui::Text("Position %.1f %.1f %.1f", light.position.x, light.position.y, light.position.z);
+                        if (light.type != LightType::Point)
+                            ImGui::Text("Direction %.2f %.2f %.2f", light.direction.x, light.direction.y, light.direction.z);
+                        ImGui::TreePop();
+                    }
+                    ImGui::PopID();
+                }
+                ImGui::TreePop();
+            }
+            ImGui::PopID();
+        }
+        if (!any) ImGui::TextDisabled("No lights in loaded files.");
+    }
+    ImGui::End();
+}
 // Selects the mesh node under the mouse, or clears the selection when the ray hits nothing.
 void pickNodeAtMouse(VulkanEngine& engine, const glm::mat4& view, const ImGuiViewport& viewport)
 {
@@ -506,6 +558,7 @@ void Editor::handleUi(VulkanEngine* engine, Camera& camera)
             ImGui::MenuItem("Files / Inspector", nullptr, &state.filesOpen);
             ImGui::MenuItem("Stats", nullptr, &state.statsOpen);
             ImGui::MenuItem("background", nullptr, &state.backgroundOpen);
+            ImGui::MenuItem("Lights", nullptr, &state.lightsOpen);
             ImGui::Separator();
             ImGui::MenuItem("Grid", nullptr, &engine->editorGuides.showGrid);
             ImGui::MenuItem("Axes", nullptr, &engine->editorGuides.showAxes);
@@ -560,6 +613,7 @@ void Editor::handleUi(VulkanEngine* engine, Camera& camera)
     drawFiles();
     drawStats(*engine);
     drawBackground(*engine);
+    drawLights(*engine);
 
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     const ImGuiDockNode* center = ImGui::DockBuilderGetCentralNode(dockspaceId);

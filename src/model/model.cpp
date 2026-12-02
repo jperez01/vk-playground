@@ -10,6 +10,7 @@
 #include <iostream>
 #include <ostream>
 #include <execution>
+#include <unordered_set>
 #include <numeric>
 #include <assimp/Importer.hpp>
 #include <assimp/metadata.h>
@@ -69,7 +70,13 @@ Model::Model(const std::string& filePath) {
         return;
     }
     populateMeshBuffer(scene);
-    populateInstances(scene);
+    std::string extension = std::filesystem::path(filePath).extension().string();
+    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+    const bool fbx = extension == ".fbx";
+    // Assimp scales the FBX root by UnitScaleFactor, which always yields centimeters.
+    unitsPerMeter = fbx ? 100.f : 1.f;
+    const auto lightNodeWorlds = populateInstances(scene);
+    populateLights(scene, lightNodeWorlds, fbx);
     populateTextures(scene);
     loaded = true;
 }
@@ -128,8 +135,12 @@ void Model::populateMeshBuffer(const aiScene* scene) {
     });
 }
 
-void Model::populateInstances(const aiScene* scene) {
-    if (!scene->mRootNode) return;
+std::unordered_map<std::string, glm::mat4> Model::populateInstances(const aiScene* scene) {
+    std::unordered_map<std::string, glm::mat4> lightNodeWorlds;
+    if (!scene->mRootNode) return lightNodeWorlds;
+
+    std::unordered_set<std::string> lightNames;
+    for (unsigned int i = 0; i < scene->mNumLights; i++) lightNames.insert(scene->mLights[i]->mName.C_Str());
 
     struct Pending {
         const aiNode* node;
@@ -143,12 +154,59 @@ void Model::populateInstances(const aiScene* scene) {
         stack.pop_back();
 
         const glm::mat4 world = parentWorld * toGlm(node->mTransformation);
+        if (lightNames.contains(node->mName.C_Str())) lightNodeWorlds.try_emplace(node->mName.C_Str(), world);
         for (unsigned int i = 0; i < node->mNumMeshes; i++) {
             instances.push_back({ node->mMeshes[i], world });
         }
         for (unsigned int i = 0; i < node->mNumChildren; i++) {
             stack.push_back({ node->mChildren[i], world });
         }
+    }
+    return lightNodeWorlds;
+}
+
+void Model::populateLights(const aiScene* scene, const std::unordered_map<std::string, glm::mat4>& lightNodeWorlds, bool fbx) {
+    for (unsigned int i = 0; i < scene->mNumLights; i++) {
+        const aiLight* src = scene->mLights[i];
+        const std::string name = src->mName.length ? src->mName.C_Str() : "light" + std::to_string(i);
+
+        SceneLight light;
+        light.name = name;
+        switch (src->mType) {
+        case aiLightSource_DIRECTIONAL: light.type = LightType::Directional; break;
+        case aiLightSource_POINT: light.type = LightType::Point; break;
+        case aiLightSource_SPOT: light.type = LightType::Spot; break;
+        default:
+            std::cerr << "Skipping light " << name << ": unsupported type\n";
+            continue;
+        }
+
+        const auto it = lightNodeWorlds.find(src->mName.C_Str());
+        if (it == lightNodeWorlds.end()) {
+            std::cerr << "Skipping light " << name << ": no node\n";
+            continue;
+        }
+        const glm::mat4& world = it->second;
+
+        light.position = glm::vec3(world * glm::vec4(src->mPosition.x, src->mPosition.y, src->mPosition.z, 1.f));
+        glm::vec3 direction = glm::mat3(world) * glm::vec3(src->mDirection.x, src->mDirection.y, src->mDirection.z);
+        light.direction = glm::length(direction) < 1e-6f ? glm::vec3(0.f, -1.f, 0.f) : glm::normalize(direction);
+
+        const glm::vec3 rgb(src->mColorDiffuse.r, src->mColorDiffuse.g, src->mColorDiffuse.b);
+        const float intensity = std::max({ rgb.r, rgb.g, rgb.b });
+        if (intensity <= 0.f) continue;
+        light.intensity = intensity;
+        light.color = rgb / intensity;
+
+        if (light.type == LightType::Spot) {
+            // FBX cone angles are full angles; glTF's are already half angles.
+            const float coneScale = fbx ? 0.5f : 1.f;
+            const float halfPi = 1.57079632679f;
+            const float outer = std::clamp(src->mAngleOuterCone * coneScale, 1e-3f, halfPi - 1e-3f);
+            light.outerConeAngle = outer;
+            light.innerConeAngle = std::clamp(src->mAngleInnerCone * coneScale, 0.f, outer);
+        }
+        lights.push_back(std::move(light));
     }
 }
 

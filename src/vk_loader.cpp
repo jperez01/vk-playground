@@ -584,5 +584,8 @@ std::optional<SceneImport> importModel(const std::string& filePath)
         import.instances.push_back({ instance.meshIndex, instance.worldTransform });
     }
 
+    import.lights = std::move(model.lights);
+    import.unitsPerMeter = model.unitsPerMeter;
+
     return import;
 }

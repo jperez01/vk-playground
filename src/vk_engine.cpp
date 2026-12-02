@@ -171,6 +171,7 @@ void VulkanEngine::cleanup()
 
     for (auto& frame : frames) {
         frame.sceneDataBuffer = {};
+        frame.lightBuffer = {};
     }
     deletionQueue.flushAll(device, allocator);
 
@@ -714,12 +715,52 @@ void recordMeshPasses(VkCommandBuffer cmd, VkDescriptorSet globalDescriptor, con
 
 } // namespace
 
+namespace {
+
+GPULight toGpuLight(const SceneLight& light, float unitsPerMeter, float importedScale)
+{
+    // Intensity is defined per meter^2; shader distances are world units.
+    const float radiusScale = light.type == LightType::Directional ? 1.f : unitsPerMeter * unitsPerMeter;
+    GPULight out {};
+    out.color = light.color * light.intensity * importedScale * radiusScale;
+    out.position = light.position;
+    out.direction = glm::normalize(light.direction);
+    out.type = static_cast<uint32_t>(light.type);
+    out.range = std::max(light.range, 0.01f) * unitsPerMeter;
+    if (light.type == LightType::Spot) {
+        const float cosOuter = std::cos(light.outerConeAngle);
+        const float cosInner = std::cos(light.innerConeAngle);
+        out.spotScale = 1.f / std::max(cosInner - cosOuter, 1e-4f);
+        out.spotOffset = -cosOuter * out.spotScale;
+    } else {
+        out.spotScale = 0.f;
+        out.spotOffset = 1.f;
+    }
+    return out;
+}
+
+} // namespace
+
 void VulkanEngine::writeSceneData()
 {
     FrameData& frame = getCurrentFrame();
+
+    auto* lightsOut = static_cast<GPULight*>(frame.lightBuffer.info.pMappedData);
+    uint32_t enabled = 0, count = 0;
+    for (const auto& [key, scene] : loadedScenes) {
+        for (const SceneLight& light : scene->lights) {
+            if (!light.enabled) continue;
+            enabled++;
+            if (count < MAX_SCENE_LIGHTS) lightsOut[count++] = toGpuLight(light, scene->unitsPerMeter, importedLightScale);
+        }
+    }
+    enabledLightCount = enabled;
+    sceneData.lightCount = count;
+
     GPUSceneData* sceneUniformData = (GPUSceneData*)frame.sceneDataBuffer.allocation->GetMappedData();
     *sceneUniformData = sceneData;
     VK_CHECK(vmaFlushAllocation(allocator, frame.sceneDataBuffer.allocation, 0, sizeof(GPUSceneData)));
+    if (count) VK_CHECK(vmaFlushAllocation(allocator, frame.lightBuffer.allocation, 0, sizeof(GPULight) * count));
 }
 
 // CPU path: one direct indexed draw per visible surface. firstInstance is the object id.
@@ -1249,15 +1290,15 @@ void VulkanEngine::initDescriptors()
 {
     // Descriptor pool for every set below. Sets and their descriptors:
     //   draw image:                    1 set  x (1 storage image)
-    //   global, per frame slot:        2 sets x (1 uniform buffer, MAX_GLOBAL_TEXTURES samplers, 1 storage buffer)
+    //   global, per frame slot:        2 sets x (1 uniform buffer, MAX_GLOBAL_TEXTURES samplers, 2 storage buffers)
     //   cull (GpuCuller), per slot:    2 sets x (8 storage buffers, 1 uniform buffer)
-    // = 5 sets, 4 uniform buffers, 18 storage buffers, 2 * MAX_GLOBAL_TEXTURES samplers, 1 storage image.
+    // = 5 sets, 4 uniform buffers, 20 storage buffers, 2 * MAX_GLOBAL_TEXTURES samplers, 1 storage image.
     // Ratios are descriptors per maxSets, rounded up from those totals (10 sets leave headroom).
     constexpr uint32_t maxSets = 10;
     std::vector<DescriptorAllocator::PoolSizeRatio> sizes = {
         { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1 },
         { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1 },
-        { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 },
+        { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 },
         { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, float(FRAME_OVERLAP * MAX_GLOBAL_TEXTURES) / maxSets },
     };
 
@@ -1273,11 +1314,12 @@ void VulkanEngine::initDescriptors()
         builder.addBinding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
         builder.addBinding(1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, MAX_GLOBAL_TEXTURES); // Global texture array
         builder.addBinding(GLOBAL_BINDING_OBJECTS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER); // Per-surface object data
+        builder.addBinding(GLOBAL_BINDING_LIGHTS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER); // Scene lights
 
         // textures can be added while the other frame is still in flight
-        VkDescriptorBindingFlags bindFlags[3] = { 0, VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT, 0 };
+        VkDescriptorBindingFlags bindFlags[4] = { 0, VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT, 0, 0 };
         VkDescriptorSetLayoutBindingFlagsCreateInfo extendedInfo = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO };
-        extendedInfo.bindingCount = 3;
+        extendedInfo.bindingCount = 4;
         extendedInfo.pBindingFlags = bindFlags;
         
         gpuSceneDataDescriptorLayout = builder.build(device, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, &extendedInfo, VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT);
@@ -1293,6 +1335,8 @@ void VulkanEngine::initDescriptors()
         frames[i].sceneDataBuffer = vkutil::createBuffer(allocator, sizeof(GPUSceneData), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, vkutil::HOST_WRITE_MAPPED);
         vkutil::writeBuffer(device, frames[i].globalDescriptor, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, frames[i].sceneDataBuffer.buffer, sizeof(GPUSceneData));
         sceneUniforms[i] = frames[i].sceneDataBuffer.buffer;
+        frames[i].lightBuffer = vkutil::createBuffer(allocator, sizeof(GPULight) * MAX_SCENE_LIGHTS, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vkutil::HOST_WRITE_MAPPED);
+        vkutil::writeBuffer(device, frames[i].globalDescriptor, GLOBAL_BINDING_LIGHTS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, frames[i].lightBuffer.buffer);
     }
 
     // The cull descriptor sets come from the pool above, so the culler is created after it. The scene is built (and the

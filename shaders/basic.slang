@@ -64,14 +64,23 @@ float3 cameraPosition() {
     return -mul(transpose(R), t);
 }
 
-float3 shadePBR(VertexOutput input, float3 albedo, float3 N) {
-    float3 orm = globalTextures[input.outTextureIDs.y].Sample(input.outTexCoords).xyz;
-    float occlusion = orm.x;
-    float roughness = clamp(orm.y * input.outMetalRoughFactors.y, 0.045f, 1.0f);
-    float metallic = saturate(orm.z * input.outMetalRoughFactors.x);
+// Radiance arriving from `light` at worldPos (before the BRDF); L points toward the light.
+float3 lightRadiance(GPULight light, float3 worldPos, out float3 L) {
+    if (light.type == LIGHT_TYPE_DIRECTIONAL) {
+        L = -light.direction;
+        return light.color;
+    }
+    float3 toLight = light.position - worldPos;
+    float d2 = max(dot(toLight, toLight), 1e-4f);
+    L = toLight * rsqrt(d2);
+    float r = d2 / (light.range * light.range);
+    float window = saturate(1.0f - r * r);
+    float attenuation = window * window / d2;
+    float cone = saturate(dot(-L, light.direction) * light.spotScale + light.spotOffset);
+    return light.color * attenuation * cone * cone;
+}
 
-    float3 V = normalize(cameraPosition() - input.outWorldPos);
-    float3 L = normalize(-sceneData.sunlightDirection.xyz);
+float3 directPBR(float3 N, float3 V, float3 L, float3 albedo, float roughness, float metallic, float3 radiance) {
     float3 H = normalize(V + L);
     float NoL = saturate(dot(N, L));
     float NoV = max(dot(N, V), 1e-4f);
@@ -89,8 +98,23 @@ float3 shadePBR(VertexOutput input, float3 albedo, float3 N) {
 
     float3 specular = D * G * F / max(4.0f * NoL * NoV, 1e-4f);
     float3 diffuse = albedo * (1.0f - metallic) / PI;
-    // sunlightColor is scaled like the Lambert path (multiplier * color * light), hence the PI.
-    float3 direct = (diffuse + specular) * PI * NoL * sceneData.sunlightColor.xyz;
+    // Radiance is scaled like the Lambert path (multiplier * color * light), hence the PI.
+    return (diffuse + specular) * PI * NoL * radiance;
+}
+
+float3 shadePBR(VertexOutput input, float3 albedo, float3 N) {
+    float3 orm = globalTextures[input.outTextureIDs.y].Sample(input.outTexCoords).xyz;
+    float occlusion = orm.x;
+    float roughness = clamp(orm.y * input.outMetalRoughFactors.y, 0.045f, 1.0f);
+    float metallic = saturate(orm.z * input.outMetalRoughFactors.x);
+
+    float3 V = normalize(cameraPosition() - input.outWorldPos);
+    float3 direct = directPBR(N, V, normalize(-sceneData.sunlightDirection.xyz), albedo, roughness, metallic, sceneData.sunlightColor.xyz);
+    for (uint i = 0; i < sceneData.lightCount; i++) {
+        float3 L;
+        float3 radiance = lightRadiance(sceneLights[i], input.outWorldPos, L);
+        direct += directPBR(N, V, L, albedo, roughness, metallic, radiance);
+    }
 
     float3 ambient = lerp(float3(0.08f, 0.08f, 0.09f), float3(0.28f, 0.31f, 0.38f), N.y * 0.5f + 0.5f);
     return direct + ambient * albedo * (1.0f - metallic) * occlusion;
@@ -121,6 +145,13 @@ void fragmentMain(
     float multiplier = dot(lightDir, normalize(input.outNormal));
 
     float3 someColor = multiplier * color * sceneData.sunlightColor.xyz;
+
+    float3 Nl = normalize(input.outNormal);
+    for (uint i = 0; i < sceneData.lightCount; i++) {
+        float3 L;
+        float3 radiance = lightRadiance(sceneLights[i], input.outWorldPos, L);
+        someColor += saturate(dot(L, Nl)) * color * radiance;
+    }
 
     outFragColor = float4(someColor, 1.0f);
 }

@@ -305,6 +305,8 @@ void AssetStreamer::onImported(ParseResult& result)
 
     auto scene = std::make_shared<LoadedScene>();
     scene->owner = engine;
+    scene->lights = std::move(import.lights);
+    scene->unitsPerMeter = import.unitsPerMeter;
 
     // Materials: constants carry the texture slots, which start out bound to placeholders.
     const size_t materialCount = import.materials.size();

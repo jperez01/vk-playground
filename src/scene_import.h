@@ -52,4 +52,6 @@ struct SceneImport {
     std::vector<InstanceImport> instances;
     std::vector<MaterialImport> materials; // never empty: one default material is appended if the file has none
     std::vector<TextureRequest> textures;  // only textures some material binds
+    std::vector<SceneLight> lights;
+    float unitsPerMeter { 1.f };
 };
