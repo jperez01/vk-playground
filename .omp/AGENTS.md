@@ -17,8 +17,8 @@ Windows C++20 / Vulkan 1.3 renderer using SDL2, Dear ImGui, Slang shaders, and C
 - In an x64 Visual Studio developer shell, from the repository root: `cmake --build cmake-build-debug-visual-studio --target demo`. `build.bat` also initializes the local MSVC environment and builds Debug.
 - Both profiles output to the same `bin/`; verify the binary's profile before running. Close your own renderer instance before rebuilding.
 - Launch `demo.exe` with `bin/` as the working directory. Startup is an empty editor workspace with a one-unit XZ grid and colored XYZ axes; no model assets are required. Keep `spirv/` and `fonts/` beside the executable. Dependencies are listed in `vcpkg.json`; import optional local models through **File → Load**.
-- For renderer changes, use `.omp/skills/renderer-check/SKILL.md`: build success alone is not runtime or validation proof. No command-line frame limit or automatic exit is implemented; close the window normally to exercise cleanup.
-- `scripts/renderer-smoke.ps1 -Profile Debug` automates the build and window lifecycle, writes logs/screenshots/report to a fresh evidence directory, and preserves saved ImGui settings. Read the report and inspect screenshots; feature-specific interactions still need a targeted check.
+- For renderer changes, use `.omp/skills/renderer-check/SKILL.md` and check the changed behavior. Resizing, minimizing, and restoring are not required routine checks. Build success alone is not runtime or validation proof; if the demo is launched, close it normally.
+- `scripts/renderer-smoke.ps1 -Profile Debug` is an optional window-lifecycle test, not the default renderer check. It writes logs, screenshots, and a report to a fresh evidence directory and preserves saved ImGui settings.
 
 ## Tools and boundaries
 

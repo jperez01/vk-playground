@@ -1,6 +1,6 @@
 ---
 name: renderer-check
-description: Build and smoke-check vk-playground renderer changes with Debug Vulkan validation, visual inspection, resize/minimize/restore, normal shutdown, and explicit evidence. Use for rendering, shaders, resources, synchronization, swapchain, loading, or UI changes.
+description: Verify changed vk-playground renderer behavior with Debug Vulkan validation and visual inspection. Use for rendering, shaders, resources, synchronization, swapchain, loading, or UI changes.
 ---
 
 # Renderer check
@@ -13,10 +13,11 @@ Run commands from the repository root unless a working directory is specified. R
 - Use **RelWithDebInfo** only for additional optimized/performance checks. It does not prove validation cleanliness.
 - Before a renderer bug fix, capture the failing scenario if not already supplied by the user; repeat the same scenario after the fix. Never rerun a user-reported failure just to confirm it.
 - Check the selected CMake cache, Vulkan SDK, build tools, and bundled font. Startup is empty and needs no model assets; use a real local model for import/occlusion checks. Do not fabricate assets, change toolchains, or disable validation to bypass missing prerequisites.
+- Check the changed behavior at a fixed window size unless resizing, minimizing, or restoring is itself relevant to the change or explicitly requested. If the user says not to launch the demo, verify without launching and report runtime and validation as not run.
 
-## 2. Build and automate the lifecycle check
+## 2. Build and optionally test the window lifecycle
 
-Prefer the repository harness from a normal Windows PowerShell terminal; it initializes the cached MSVC toolchain itself:
+Use the repository harness only when the window lifecycle is in scope. It initializes the cached MSVC toolchain:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/renderer-smoke.ps1 -Profile Debug
@@ -28,7 +29,7 @@ Read the printed evidence directory's `report.json` and logs, then inspect the P
 
 Use a new `-OutputDirectory` to keep named evidence, `-VcVarsAll` if MSVC setup cannot be derived from the compiler cache, or `-SettleSeconds` to allow slower rendering. Requires an interactive Windows desktop and an existing selected CMake build directory; no Python packages are needed. Retain harness evidence until it has been reviewed.
 
-For feature-specific interactions or when diagnosing a harness failure, use the manual workflow below. Do not build or repeat the automatic lifecycle check unnecessarily after a successful harness run.
+For routine renderer changes, use the manual workflow below instead of the lifecycle harness. Do not repeat a successful harness run unless needed.
 
 Manual build in an x64 Visual Studio developer shell, in `cmd.exe` from the repository root:
 
@@ -45,7 +46,7 @@ If the build directory is absent, follow README setup using the installed vcpkg 
 
 ## 3. Launch and observe
 
-For a manual or additional feature-specific check, launch the just-built executable with `bin/` as its working directory:
+For a targeted runtime check, launch the just-built executable with `bin/` as its working directory:
 
 ```bat
 cd bin
@@ -55,7 +56,6 @@ demo.exe
 Capture **both stdout and stderr** to fresh temporary logs or an IDE console, continuously through exit. Validation messages can appear on stdout, and repeated diagnostics can hit the layer's duplicate-message limit. Do not rely on the old `bin/output.log` or on process exit status alone. Use CLion MCP only if available and its selected build profile is confirmed; otherwise launch the executable directly.
 
 - Confirm the `Vulkan Engine` window starts with an empty scene hierarchy, one-unit XZ grid, colored XYZ axes, and ImGui **Scene** / **Files / Inspector** panes. **Stats** / **background** remain available as tabs. Inspect a screenshot or the actual surface; a live process is insufficient.
-- Let several frames render. Resize the window, minimize, and restore it; confirm the scene and UI resume rendering. The harness automates these window operations, but its report cannot judge the captured images.
 - Exercise the changed path, not just startup. Examples: camera movement (`W/A/S/D`, right mouse drag), **View → Grid / Axes**, **File → Load**, selected-node **Gizmo** translation/rotation/scaling, corner navigator axis clicks/orbit, background effect controls, or present-mode selection. For gizmo changes, inspect actual object motion, hierarchy transform behavior, clipping/input ownership, and selection replacement—not just visible handles. Only claim interactions actually performed.
 - Close the window normally so `Application::cleanup()` runs. Record the exit code and diagnostics through shutdown. Termination/timeout is not a successful cleanup check. Stop only the instance started for this check; leave pre-existing user instances alone.
 - If desktop interaction is unavailable, report that limitation and the exact unexercised scenarios. Do not replace visual proof with source inspection or a bare process-alive check.

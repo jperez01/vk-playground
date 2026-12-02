@@ -707,6 +707,9 @@ std::optional<SceneImport> importModel(const std::string& filePath)
         // An emissive map with no emissive color (FBX often leaves it black) still has to show.
         if (material.emissiveTexture >= 0 && glm::max(emissive.x, glm::max(emissive.y, emissive.z)) <= 0.f) emissive = glm::vec3(1.f);
         constants.emissiveFactors = glm::vec4(emissive, 0.f);
+        const float opacity = i < model.materialInfo.size() ? model.materialInfo[i].opacity : 1.f;
+        constants.colorFactors.w = opacity;
+        if (opacity < 0.999f) constants.flags |= MATERIAL_FLAG_ALPHA_BLEND;
     }
 
     for (const MeshInstance& instance : model.instances) {

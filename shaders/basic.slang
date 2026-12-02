@@ -12,6 +12,7 @@ struct VertexOutput {
     [[vk::location(4)]] nointerpolation float2 outMetalRoughFactors; // x: metallic, y: roughness
     [[vk::location(5)]] nointerpolation int4 outExtraTextureIDs; // x: emissive, y: metallic, z: roughness, w: occlusion (-1: none)
     [[vk::location(6)]] nointerpolation float3 outEmissive;
+    [[vk::location(7)]] nointerpolation float outOpacity; // colorFactors.w
     float4 gl_Position : SV_Position;
 };
 
@@ -34,6 +35,7 @@ VertexOutput vertexMain(uint gl_VertexIndex : SV_VertexID, uint objectIndex : SV
     output.outMetalRoughFactors = materialData.metal_rough_factors.xy;
     output.outExtraTextureIDs = int4(materialData.emissiveTexID, materialData.metallicTexID, materialData.roughnessTexID, materialData.aoTexID);
     output.outEmissive = materialData.emissiveFactors.xyz;
+    output.outOpacity = materialData.colorFactors.w;
 
     return output;
 }
@@ -197,16 +199,19 @@ void fragmentMain(
 ) {
     float4 baseColor = globalTextures[input.outTextureIDs.x].Sample(input.outTexCoords);
 
+    // Alpha-blended materials output texture alpha * opacity; the others are opaque and cut out below 0.5.
+    const bool blended = (input.outTextureIDs.w & MATERIAL_FLAG_ALPHA_BLEND) != 0;
+    const float alpha = blended ? baseColor.w * input.outOpacity : 1.0f;
+
     if ((input.outTextureIDs.w & MATERIAL_FLAG_PBR_TEXTURES) != 0) {
         float3 N = normalize(input.outNormal);
         if (input.outTextureIDs.z >= 0) {
             float2 mapRG = globalTextures[input.outTextureIDs.z].Sample(input.outTexCoords).xy;
             N = applyNormalMap(N, input.outWorldPos, input.outTexCoords, mapRG);
         }
-        outFragColor = float4(shadePBR(input, baseColor.xyz, N) + materialEmissive(input), 1.0f);
-        // BaseColor alpha is opacity; the opaque pipeline has no blending, so cut out instead.
-        // Discarding last keeps the derivatives above well defined.
-        if (baseColor.w < 0.5f) discard;
+        outFragColor = float4(shadePBR(input, baseColor.xyz, N) + materialEmissive(input), alpha);
+        // The opaque pipeline has no blending, so cut out instead. Discarding last keeps the derivatives above well defined.
+        if (!blended && baseColor.w < 0.5f) discard;
         return;
     }
 
@@ -224,5 +229,5 @@ void fragmentMain(
         someColor += saturate(dot(L, Nl)) * color * radiance;
     }
 
-    outFragColor = float4(someColor + materialEmissive(input), 1.0f);
+    outFragColor = float4(someColor + materialEmissive(input), alpha);
 }

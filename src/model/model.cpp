@@ -235,6 +235,8 @@ void Model::populateTextures(const aiScene *scene) {
         if (material->Get(AI_MATKEY_COLOR_EMISSIVE, emissive) == aiReturn_SUCCESS) {
             info.emissive = glm::max(glm::vec3(emissive.r, emissive.g, emissive.b), glm::vec3(0.f));
         }
+        float opacity = 1.f;
+        if (material->Get(AI_MATKEY_OPACITY, opacity) == aiReturn_SUCCESS) info.opacity = std::clamp(opacity, 0.f, 1.f);
         for (auto& [assimpType, typeName] : textureTypes) {
             auto indices = loadMaterialTextures(scene, material, assimpType, typeName);
             for (uint32_t index : indices) {

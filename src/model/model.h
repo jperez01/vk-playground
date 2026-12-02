@@ -44,6 +44,7 @@ struct MaterialInfo {
     std::vector<uint32_t> textureIndices;
     std::vector<std::string> textureFileTypes;
     glm::vec3 emissive { 0.f }; // linear emitted radiance color; zero when the file has none
+    float opacity { 1.f };      // 1 = opaque
 };
 
 class Model {

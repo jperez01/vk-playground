@@ -5,7 +5,7 @@
 #include <vector>
 
 // Top-level passes are listed in recording order. CullDispatch is an optional subrange of Geometry, not a separate pass.
-enum class GpuPass : uint32_t { Background, Shadow, Geometry, Bloom, Tonemap, Blit, Ui, CullDispatch, Count };
+enum class GpuPass : uint32_t { Shadow, Geometry, Bloom, Tonemap, Blit, Ui, CullDispatch, Count };
 
 // Measures GPU time per pass with timestamp queries, one query range per frame in flight,
 // and wraps each pass in a debug-utils label for frame captures.
