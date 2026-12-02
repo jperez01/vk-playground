@@ -55,6 +55,7 @@ struct FrameData {
 	VkSemaphore swapchainSemaphore;
 	uint64_t frameTimelineValue {0};
     AllocatedBuffer sceneDataBuffer;
+    AllocatedBuffer lightBuffer;
     VkDescriptorSet globalDescriptor;
 
     VkCommandPool commandPool;
@@ -215,6 +216,18 @@ public:
 	VkSampler defaultSamplerNearest;
 	
     GPUSceneData sceneData;
+    // Multipliers for imported lights, per kind: file intensities differ by orders of magnitude between directional
+    // (irradiance) and point/spot (intensity at 1 m, scaled by the file's units squared).
+    float importedDirectionalScale { 0.0005f };
+    float importedPunctualScale { 0.0001f };
+    uint32_t enabledLightCount { 0 };   // enabled scene lights last frame, before the MAX_SCENE_LIGHTS cap
+    float exposure { 1.f };                                // linear multiplier applied before tone mapping
+    uint32_t tonemapOperator { TONEMAP_ACES };             // TONEMAP_*
+    bool shadowsEnabled { true };       // cascaded sun shadows
+    float shadowDistance { 4000.f };    // world units from the camera that the cascades cover
+    float shadowNormalBias { 1.5f };    // receiver offset along the normal, in shadow texels
+    float shadowDepthBias { 1.5f };     // constant depth bias, in shadow texels along the light direction
+    bool sunEnabled { true };           // the editor sun (sunlight color/direction); off leaves only scene lights
 
     EngineStats stats;
     GpuProfiler gpuProfiler;
@@ -282,6 +295,11 @@ private:
     GpuCuller gpuCuller;
 
     CpuDrawList cpuDrawList;
+    std::array<AllocatedImage, SHADOW_CASCADE_COUNT> shadowMaps;
+    VkPipeline shadowPipeline { VK_NULL_HANDLE };
+    VkPipelineLayout shadowPipelineLayout { VK_NULL_HANDLE };
+    std::array<glm::mat4, SHADOW_CASCADE_COUNT> shadowViewProj {};
+    bool shadowPassActive { false }; // this frame renders sun shadows
 
     // Rebuilds the GpuScene and records its upload; frames in flight keep the old buffers and each slot rebinds on its turn.
     void rebuildGpuScene(VkCommandBuffer cmd);
@@ -318,6 +336,9 @@ private:
     void initPipelines();
     void initBackgroundPipelines();
 	void initPostProcessPipeline();
+    void initShadowResources();
+    void updateShadowCascades();
+    void recordShadowPass(VkCommandBuffer cmd);
 
     void initDescriptors();
 

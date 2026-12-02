@@ -17,6 +17,22 @@ struct Bounds {
     glm::vec3 extents;
 };
 
+enum class LightType : uint8_t { Directional = LIGHT_TYPE_DIRECTIONAL, Point = LIGHT_TYPE_POINT, Spot = LIGHT_TYPE_SPOT };
+
+// An analytic light in world space, as imported. Not attached to a node: editing node transforms does not move it.
+struct SceneLight {
+    std::string name;
+    LightType type { LightType::Point };
+    glm::vec3 position { 0.f };             // world units; unused for Directional
+    glm::vec3 direction { 0.f, -1.f, 0.f }; // world space, normalized, direction the light travels; unused for Point
+    glm::vec3 color { 1.f };                // linear, largest component 1
+    float intensity { 1.f };                // file units: Directional = irradiance scale, Point/Spot = intensity at 1 meter
+    float range { 20.f };                   // meters; Point/Spot contribute nothing beyond it
+    float innerConeAngle { 0.f };           // half angles in radians, Spot only, inner <= outer
+    float outerConeAngle { 0.785398f };
+    bool enabled { true };
+};
+
 struct GLTFMaterial {
     MaterialInstance data;
 };
@@ -67,6 +83,9 @@ struct LoadedScene {
     // Non-owning; the engine clears its scenes before destroying its GPU state.
     VulkanEngine* owner { nullptr };
 
+
+    std::vector<SceneLight> lights;
+    float unitsPerMeter { 1.f }; // world units per meter for this file's coordinates
 
     // storage for all the data on a given gltf file
     std::unordered_map<std::string, std::shared_ptr<MeshAsset>> meshes;

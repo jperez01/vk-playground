@@ -1,3 +1,6 @@
+#include <algorithm>
+#include <cmath>
+#include <glm/gtc/matrix_transform.hpp>
 #include "rendering_math.h"
 
 namespace learning {
@@ -67,6 +70,77 @@ WorldBounds computeWorldBounds(
         glm::abs(glm::vec3(worldTransform[1])) * localHalfExtents.y +
         glm::abs(glm::vec3(worldTransform[2])) * localHalfExtents.z;
     return {center, halfExtents};
+}
+
+ShadowCascadeSet computeShadowCascades(const ShadowCascadeInput& in)
+{
+    ShadowCascadeSet out {};
+    const glm::vec3 dir = glm::normalize(in.lightDirection);
+    const glm::vec3 upHint = std::abs(dir.y) > 0.99f ? glm::vec3(1.f, 0.f, 0.f) : glm::vec3(0.f, 1.f, 0.f);
+    // Shared rotation (eye at the origin) used to snap each cascade's center to its texel grid.
+    const glm::mat4 lightRotation = glm::lookAt(glm::vec3(0.f), dir, upHint);
+    const glm::mat4 lightRotationInverse = glm::inverse(lightRotation);
+
+    const glm::mat4 inverseView = glm::inverse(in.view);
+    const glm::vec3 cameraPos(inverseView[3]);
+    const glm::vec3 right = glm::normalize(glm::vec3(inverseView[0]));
+    const glm::vec3 up = glm::normalize(glm::vec3(inverseView[1]));
+    const glm::vec3 forward = -glm::normalize(glm::vec3(inverseView[2]));
+    const float tanY = std::tan(in.fovY * 0.5f);
+    const float tanX = tanY * in.aspect;
+
+    // Blend of logarithmic and uniform split distances.
+    const float lambda = 0.7f;
+    const float splitNear = in.nearPlane;
+    float previousSplit = splitNear;
+    for (int i = 0; i < kShadowCascadeCount; i++) {
+        const float p = static_cast<float>(i + 1) / static_cast<float>(kShadowCascadeCount);
+        const float logarithmic = splitNear * std::pow(in.shadowDistance / splitNear, p);
+        const float uniform = splitNear + (in.shadowDistance - splitNear) * p;
+        const float split = glm::mix(uniform, logarithmic, lambda);
+
+        glm::vec3 corners[8];
+        int cornerCount = 0;
+        for (const float d : { previousSplit, split }) {
+            const glm::vec3 center = cameraPos + forward * d;
+            const float hx = tanX * d;
+            const float hy = tanY * d;
+            for (const float sx : { -1.f, 1.f }) {
+                for (const float sy : { -1.f, 1.f }) {
+                    corners[cornerCount++] = center + right * (hx * sx) + up * (hy * sy);
+                }
+            }
+        }
+
+        // The sphere radius only depends on the split distances, so the map keeps a constant size under rotation.
+        glm::vec3 sphereCenter(0.f);
+        for (const glm::vec3& corner : corners) sphereCenter += corner;
+        sphereCenter /= 8.f;
+        float radius = 0.f;
+        for (const glm::vec3& corner : corners) radius = std::max(radius, glm::distance(corner, sphereCenter));
+        radius = std::ceil(radius * 16.f) / 16.f;
+
+        const float texelSize = 2.f * radius / static_cast<float>(in.mapSize);
+        glm::vec3 centerLight(lightRotation * glm::vec4(sphereCenter, 1.f));
+        centerLight.x = std::floor(centerLight.x / texelSize) * texelSize;
+        centerLight.y = std::floor(centerLight.y / texelSize) * texelSize;
+        const glm::vec3 snappedCenter(lightRotationInverse * glm::vec4(centerLight, 1.f));
+
+        // Casters between the light and the cascade can lie anywhere in the scene.
+        const float casterRange = std::max(radius, glm::distance(snappedCenter, in.sceneCenter) + in.sceneRadius);
+        const glm::vec3 eye = snappedCenter - dir * casterRange;
+        const float depthRange = casterRange + radius;
+        const glm::mat4 lightView = glm::lookAt(eye, snappedCenter, upHint);
+        // Swapped near/far gives reverse depth like the camera: closer to the light = larger.
+        const glm::mat4 lightProj = glm::ortho(-radius, radius, -radius, radius, depthRange, 0.f);
+
+        out.viewProj[i] = lightProj * lightView;
+        out.splitFar[i] = split;
+        out.texelWorldSize[i] = texelSize;
+        out.depthRange[i] = depthRange;
+        previousSplit = split;
+    }
+    return out;
 }
 
 } // namespace learning

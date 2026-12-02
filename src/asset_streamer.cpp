@@ -305,6 +305,8 @@ void AssetStreamer::onImported(ParseResult& result)
 
     auto scene = std::make_shared<LoadedScene>();
     scene->owner = engine;
+    scene->lights = std::move(import.lights);
+    scene->unitsPerMeter = import.unitsPerMeter;
 
     // Materials: constants carry the texture slots, which start out bound to placeholders.
     const size_t materialCount = import.materials.size();
@@ -330,6 +332,8 @@ void AssetStreamer::onImported(ParseResult& result)
             case TextureRole::Color: placeholder = engine->greyImage.imageView; break;
             case TextureRole::MetalRough: placeholder = engine->neutralOrmImage.imageView; break;
             case TextureRole::Normal: placeholder = engine->flatNormalImage.imageView; break;
+            case TextureRole::Emissive: placeholder = engine->blackImage.imageView; break;
+            case TextureRole::Scalar: placeholder = engine->whiteImage.imageView; break;
             }
             slot = engine->reserveGlobalTexture(placeholder, engine->defaultSamplerLinear);
             job.textureSlots[textureIndex].push_back({ slot, engine->defaultSamplerLinear });
@@ -349,6 +353,10 @@ void AssetStreamer::onImported(ParseResult& result)
             ? slotFor(material.metalRoughTexture)
             : engine->addGlobalTexture(engine->whiteImage.imageView, engine->defaultSamplerLinear);
         constants.normalTexID = material.normalTexture >= 0 ? slotFor(material.normalTexture) : -1;
+        constants.emissiveTexID = material.emissiveTexture >= 0 ? slotFor(material.emissiveTexture) : -1;
+        constants.metallicTexID = material.metallicTexture >= 0 ? slotFor(material.metallicTexture) : -1;
+        constants.roughnessTexID = material.roughnessTexture >= 0 ? slotFor(material.roughnessTexture) : -1;
+        constants.aoTexID = material.aoTexture >= 0 ? slotFor(material.aoTexture) : -1;
         constantsOut[i] = constants;
 
         auto newMat = std::make_shared<GLTFMaterial>();

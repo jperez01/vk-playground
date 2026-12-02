@@ -37,11 +37,17 @@
 #define CULL_BINDING_TRANSPARENT_CMDS 8
 // Global (mesh) descriptor set: binding of the per-object storage buffer.
 #define GLOBAL_BINDING_OBJECTS        2
+#define GLOBAL_BINDING_LIGHTS         3
+#define MAX_SCENE_LIGHTS              256
+#define LIGHT_TYPE_DIRECTIONAL        0
+#define LIGHT_TYPE_POINT              1
+#define LIGHT_TYPE_SPOT               2
 #define CULL_WORKGROUP_SIZE           64
 
 // GPUGLTFMaterial::flags
 // Textured PBR: metalRoughTexID is an occlusion(R)/roughness(G)/metalness(B) map, normalTexID a two-channel (RG)
-// tangent-space map with +green pointing down the image (DirectX convention).
+// tangent-space map with +green pointing down the image (DirectX convention). The metallic/roughness/ao texture
+// IDs, when set, override the matching channel of the ORM map.
 #define MATERIAL_FLAG_PBR_TEXTURES    1
 
 // Per object id, immutable between scene rebuilds: local bounds plus the draw's index range.
@@ -69,6 +75,26 @@ struct GPUCullPushConstants {
     GPU_UINT padding1;
 };
 
+#define TONEMAP_ACES                  0
+#define TONEMAP_KHRONOS_NEUTRAL       1
+#define TONEMAP_REINHARD              2
+
+// Tonemap pass push constants: the HDR color is multiplied by `exposure` before the operator.
+struct GPUTonemapPushConstants {
+    float exposure;
+    GPU_UINT tonemapOperator; // TONEMAP_*
+    GPU_UINT padding0;
+    GPU_UINT padding1;
+};
+
+#define SHADOW_CASCADE_COUNT          3
+#define SHADOW_MAP_SIZE               2048
+
+// Shadow depth pass push constants (vertex stage).
+struct GPUShadowPushConstants {
+    GPU_FLOAT4X4 lightViewProj;
+};
+
 struct Vertex {
     GPU_FLOAT3 position;
     float uv_x;
@@ -84,6 +110,11 @@ struct GPUGLTFMaterial {
     GPU_INT metalRoughTexID;
     GPU_INT normalTexID; // -1: no normal map
     GPU_INT flags;       // MATERIAL_FLAG_*
+    GPU_FLOAT4 emissiveFactors; // xyz: linear emitted radiance scale (multiplies the emissive map); w unused
+    GPU_INT emissiveTexID;  // -1: none; sRGB color map
+    GPU_INT metallicTexID;  // -1: none; single-channel (R) overrides the ORM map's metalness
+    GPU_INT roughnessTexID; // -1: none; single-channel (R) overrides the ORM map's roughness
+    GPU_INT aoTexID;        // -1: none; single-channel (R) overrides the ORM map's occlusion
 };
 
 // Per-object data read by the mesh and cull shaders, indexed by object id (= draw firstInstance).
@@ -95,6 +126,20 @@ struct GPUObjectData {
     GPU_BUFFER_PTR(GPUGLTFMaterial) materialBuffer;
 };
 
+// One enabled scene light in world units; color already includes intensity, global scale and the meter conversion.
+struct GPULight {
+    GPU_FLOAT3 position;
+    float range;            // world units
+    GPU_FLOAT3 direction;   // normalized, direction the light travels
+    GPU_UINT type;          // LIGHT_TYPE_*
+    GPU_FLOAT3 color;
+    float spotScale;        // spot cone: saturate(dot(-L, direction) * spotScale + spotOffset)
+    float spotOffset;
+    GPU_UINT padding0;
+    GPU_UINT padding1;
+    GPU_UINT padding2;
+};
+
 struct GPUSceneData {
     GPU_FLOAT4X4 view;
     GPU_FLOAT4X4 proj;
@@ -103,6 +148,20 @@ struct GPUSceneData {
     GPU_FLOAT4 sunlightDirection GPU_HOST_DEFAULT(1.0f, -0.5f, -1.0f, 0.0f); // w: sun power
     GPU_FLOAT4 sunlightColor GPU_HOST_DEFAULT(1.0f, 1.0f, 1.0f, 0.0f);
     GPU_FLOAT4 frustumPlanes[6]; // xyz: inward normal, w: offset; extractFrustumPlanes order
+    GPU_UINT lightCount;
+    GPU_INT shadowLightIndex; // index in the light array of the light the shadow maps belong to; -1: the editor sun
+    GPU_UINT lightPadding1;
+    GPU_UINT lightPadding2;
+    // Cascaded sun shadow maps; see learning::computeShadowCascades.
+    GPU_FLOAT4X4 cascadeViewProj[SHADOW_CASCADE_COUNT]; // world -> clip; reverse depth (closer to the light = larger)
+    GPU_FLOAT4 cascadeSplits;     // xyz: far view-space distance of each cascade
+    GPU_FLOAT4 cascadeTexelSize;  // xyz: world units per shadow texel
+    GPU_FLOAT4 cascadeDepthBias;  // xyz: constant depth bias (shadow depth units)
+    GPU_INT shadowTexID0;         // global texture slots of the cascade depth maps (nearest sampler)
+    GPU_INT shadowTexID1;
+    GPU_INT shadowTexID2;
+    GPU_INT shadowEnabled;        // 0: no sun shadows this frame
+    GPU_FLOAT4 shadowParams;      // x: receiver normal offset in texels
 };
 
 #undef GPU_INT
@@ -127,15 +186,22 @@ static_assert(offsetof(Vertex, normal) == 16);
 static_assert(offsetof(Vertex, uv_y) == 28);
 static_assert(offsetof(Vertex, color) == 32);
 
-static_assert(sizeof(GPUGLTFMaterial) == 48);
+static_assert(sizeof(GPUGLTFMaterial) == 80);
 static_assert(offsetof(GPUGLTFMaterial, colorFactors) == 0);
 static_assert(offsetof(GPUGLTFMaterial, metal_rough_factors) == 16);
 static_assert(offsetof(GPUGLTFMaterial, colorTexID) == 32);
 static_assert(offsetof(GPUGLTFMaterial, metalRoughTexID) == 36);
 static_assert(offsetof(GPUGLTFMaterial, normalTexID) == 40);
 static_assert(offsetof(GPUGLTFMaterial, flags) == 44);
+static_assert(offsetof(GPUGLTFMaterial, emissiveFactors) == 48);
+static_assert(offsetof(GPUGLTFMaterial, emissiveTexID) == 64);
+static_assert(offsetof(GPUGLTFMaterial, metallicTexID) == 68);
+static_assert(offsetof(GPUGLTFMaterial, roughnessTexID) == 72);
+static_assert(offsetof(GPUGLTFMaterial, aoTexID) == 76);
 
-static_assert(sizeof(GPUSceneData) == 336);
+static_assert(sizeof(GPUTonemapPushConstants) == 16);
+
+static_assert(sizeof(GPUSceneData) == 624);
 static_assert(offsetof(GPUSceneData, view) == 0);
 static_assert(offsetof(GPUSceneData, proj) == 64);
 static_assert(offsetof(GPUSceneData, viewproj) == 128);
@@ -143,4 +209,22 @@ static_assert(offsetof(GPUSceneData, ambientColor) == 192);
 static_assert(offsetof(GPUSceneData, sunlightDirection) == 208);
 static_assert(offsetof(GPUSceneData, sunlightColor) == 224);
 static_assert(offsetof(GPUSceneData, frustumPlanes) == 240);
+static_assert(offsetof(GPUSceneData, lightCount) == 336);
+static_assert(offsetof(GPUSceneData, cascadeViewProj) == 352);
+static_assert(offsetof(GPUSceneData, cascadeSplits) == 544);
+static_assert(offsetof(GPUSceneData, cascadeTexelSize) == 560);
+static_assert(offsetof(GPUSceneData, cascadeDepthBias) == 576);
+static_assert(offsetof(GPUSceneData, shadowTexID0) == 592);
+static_assert(offsetof(GPUSceneData, shadowEnabled) == 604);
+static_assert(offsetof(GPUSceneData, shadowParams) == 608);
+static_assert(sizeof(GPUShadowPushConstants) == 64);
+
+static_assert(sizeof(GPULight) == 64);
+static_assert(offsetof(GPULight, position) == 0);
+static_assert(offsetof(GPULight, range) == 12);
+static_assert(offsetof(GPULight, direction) == 16);
+static_assert(offsetof(GPULight, type) == 28);
+static_assert(offsetof(GPULight, color) == 32);
+static_assert(offsetof(GPULight, spotScale) == 44);
+static_assert(offsetof(GPULight, spotOffset) == 48);
 #endif

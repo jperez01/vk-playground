@@ -16,6 +16,7 @@
 
 #include "dds.h"
 #include "vk_types.h"
+#include "scene.h"
 
 struct Mesh {
     std::vector<Vertex> vertices;
@@ -42,6 +43,7 @@ struct TextureRef {
 struct MaterialInfo {
     std::vector<uint32_t> textureIndices;
     std::vector<std::string> textureFileTypes;
+    glm::vec3 emissive { 0.f }; // linear emitted radiance color; zero when the file has none
 };
 
 class Model {
@@ -55,11 +57,14 @@ public:
     std::vector<MeshInstance> instances;
     std::vector<MaterialInfo> materialInfo;
     std::vector<TextureRef> textures;
+    std::vector<SceneLight> lights;
+    float unitsPerMeter { 1.f };
 
 private:
     std::unordered_map<std::string, uint32_t> textureIndexByPath;
     void populateMeshBuffer(const aiScene* scene);
-    void populateInstances(const aiScene* scene);
+    std::unordered_map<std::string, glm::mat4> populateInstances(const aiScene* scene);
+    void populateLights(const aiScene* scene, const std::unordered_map<std::string, glm::mat4>& lightNodeWorlds, bool fbx);
     void populateTextures(const aiScene* scene);
 
     std::string resolveTexturePath(const std::string& assimpPath) const;
