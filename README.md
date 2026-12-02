@@ -20,8 +20,8 @@ A Vulkan 1.3 renderer for learning and experimenting with modern GPU techniques.
 
 ```mermaid
 flowchart LR
-    A[Background<br/>compute: gradient or sky] --> B[Opaque geometry → editor guides → transparent geometry<br/>dynamic rendering, reversed-Z depth]
-    B --> C[Tone map + sRGB<br/>compute]
+    A[Sun shadow maps] --> B[Clear to charcoal → opaque geometry → editor guides → transparent geometry<br/>dynamic rendering, reversed-Z depth]
+    B --> G[Bloom] --> C[Tone map + sRGB<br/>compute]
     C --> D[Blit to swapchain]
     D --> E[ImGui]
     E --> F[Present]
@@ -124,9 +124,9 @@ Project conventions and verification entry points are in [`.omp/AGENTS.md`](.omp
 
 The [vulkan-review skill](.omp/skills/vulkan-review/SKILL.md) traces synchronization, resource ownership, barriers, and frame/swapchain lifetimes before targeted renderer verification. After restarting omp to discover it, use `/skill:vulkan-review review swapchain recreation and semaphore retirement`. It is read-only by default and reports concrete findings rather than applying fixes.
 
-### Renderer smoke check
+### Optional window-lifecycle smoke check
 
-From the repository root on an interactive Windows desktop:
+Use this harness when testing resize, minimize, or restore, not for routine renderer changes. Run from the repository root on an interactive Windows desktop:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/renderer-smoke.ps1 -Profile Debug
@@ -142,7 +142,7 @@ Exit codes: **0** automated checks passed, **1** prerequisite/build failure, **2
 
 The 2026-10-31 Debug checks on an RTX 5070 Ti reported zero validation errors after the synchronization and presentation-retirement fixes. Resize/minimize/restore, present-mode changes, background switching, model import/replacement and normal shutdown were exercised. External layer-name and small-allocation performance warnings remain; this is not a guarantee for untested GPUs or release artifacts. See [validation evidence and coverage](docs/VALIDATION_HANDOFF.md).
 
-For a quick manual window check, launch the **Debug** executable from `bin/` (or CLion), minimize for a few seconds, restore, resize, and close normally. Confirm rendering resumes and inspect stdout/stderr through shutdown, especially for `VUID-VkSwapchainCreateInfoKHR-imageExtent-01689`. This avoids the automated screenshot workflow when a user-driven check is preferred.
+To investigate window-lifecycle behavior manually, launch the **Debug** executable from `bin/` (or CLion), exercise the affected operation, and close normally. For swapchain recreation, inspect stdout/stderr through shutdown for diagnostics such as `VUID-VkSwapchainCreateInfoKHR-imageExtent-01689`.
 
 Swapchain recreation defers while minimized or when the drawable/surface extent is zero, retaining the pending resize request and skipping rendering until recreation succeeds. A local vk-bootstrap guard also rejects a zero selected extent before calling `vkCreateSwapchainKHR`, covering a surface change during creation. Render targets use the actual swapchain extent.
 
@@ -163,9 +163,10 @@ Swapchain recreation defers while minimized or when the drawable/surface extent 
 | Object gizmo handles | Left-drag the selected node's arrows, planes, rings, or scale handles |
 | Top-right axis navigator | Click a signed axis to align the view; hold and drag any axis dot or the gray sphere to orbit |
 | **Stats** window | CPU/GPU timings and exact draw, triangle, and visibility counts refreshed every 250 ms; present mode stays interactive |
-| **background** window | Switch the background effect and edit its parameters, the sun color and the sun direction |
+| **Post-processing** window | Adjust exposure, tone mapping, and bloom |
+| **Lights** window | Adjust the editor sun, shadows, and imported lights |
 
-The editor uses Dear ImGui docking: **Scene** starts on the left, **Files / Inspector** on the right, with a transparent central area over the existing renderer. Drag dividers to resize panes or drag tabs to rearrange them. **Stats** shares the left dock; **background** shares the right. ImGui saves docking arrangements in `imgui.ini` in the launch working directory; model selections and the set of imported files are not persisted.
+The editor uses Dear ImGui docking: **Scene** starts on the left, **Files / Inspector** on the right, with a transparent central area over the existing renderer. Drag dividers to resize panes or drag tabs to rearrange them. **Stats** shares the left dock; **Post-processing** and **Lights** share the right. ImGui saves docking arrangements in `imgui.ini` in the launch working directory; model selections and the set of imported files are never persisted.
 
 The central opening reserves at least **320 × 240 px** when panes are resized; adjust `minimumViewportSize` in `src/app/ui.cpp`. The native window has a **640 × 480 px** minimum client size. A local ImGui linkage-only patch exposes its existing dock-tree reflow helper so viewport constraints reuse native docking layout, without a second layout implementation.
 
@@ -181,7 +182,7 @@ Frustum culling uses the shared `learning::extractFrustumPlanes`, `computeWorldB
 
 With **View → Culling → GPU frustum**, the CPU skips its visibility loops. A persistent object table, built when the scene structure changes (a model is loaded or replaced), holds one entry per mesh surface with its world matrix, normal matrix, buffer addresses and local bounds; edited transforms upload only the affected objects. Each frame `shaders/frustum_cull_comp.slang` computes world bounds on the GPU, tests them against the frustum planes, and writes complete draw commands: visible opaque surfaces are compacted per run and drawn with one `vkCmdDrawIndexedIndirectCount` per run, while transparent surfaces keep fixed commands with `instanceCount` 0 or 1 so back-to-front order survives. The per-frame CPU work is limited to sorting and uploading transparent object IDs.
 
-Editor presentation and selection state live in `src/app/ui.cpp`, with separate functions for the dock layout, scene tree, file inspector, stats, and background controls. Add panels there rather than adding UI construction to the renderer. Cached file labels and node-name lookups refresh when the loaded scene collection changes; weak references keep inspection from retaining replaced GPU scenes. SDL input routing stays in `src/app/application.cpp`, respects ImGui capture, and always forwards key releases to avoid stuck movement.
+Editor presentation and selection state live in `src/app/ui.cpp`, with separate functions for the dock layout, scene tree, file inspector, stats, post-processing, and lights. Add panels there rather than adding UI construction to the renderer. Cached file labels and node-name lookups refresh when the loaded scene collection changes; weak references keep inspection from retaining replaced GPU scenes. SDL input routing stays in `src/app/application.cpp`, respects ImGui capture, and always forwards key releases to avoid stuck movement.
 
 ### Object and orientation gizmos
 

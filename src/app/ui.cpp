@@ -65,7 +65,7 @@ struct EditorState {
     bool sceneOpen = true;
     bool filesOpen = true;
     bool statsOpen = true;
-    bool backgroundOpen = true;
+    bool postProcessingOpen = true;
     bool lightsOpen = true;
     bool resetLayout = false;
     bool focusPrimaryPanes = false;
@@ -154,12 +154,12 @@ ImGuiID drawDockspace()
         ImGui::DockBuilderDockWindow("Scene", left);
         ImGui::DockBuilderDockWindow("Files / Inspector", right);
         ImGui::DockBuilderDockWindow("Stats", left);
-        ImGui::DockBuilderDockWindow("background", right);
+        ImGui::DockBuilderDockWindow("Post-processing", right);
         ImGui::DockBuilderDockWindow("Lights", right);
         ImGui::DockBuilderFinish(id);
         state.focusPrimaryPanes = true;
         if (state.resetLayout) {
-            state.sceneOpen = state.filesOpen = state.statsOpen = state.backgroundOpen = state.lightsOpen = true;
+            state.sceneOpen = state.filesOpen = state.statsOpen = state.postProcessingOpen = state.lightsOpen = true;
         }
         state.resetLayout = false;
     }
@@ -365,23 +365,13 @@ void drawStats(VulkanEngine& engine)
     ImGui::End();
 }
 
-void drawBackground(VulkanEngine& engine)
+void drawPostProcessing(VulkanEngine& engine)
 {
-    if (!state.backgroundOpen) return;
-    if (ImGui::Begin("background", &state.backgroundOpen, ImGuiWindowFlags_NoFocusOnAppearing)) {
-        if (!engine.backgroundEffects.empty()) {
-            ImGui::SliderInt("Effect Index", &engine.currentBackgroundEffect, 0,
-                static_cast<int>(engine.backgroundEffects.size()) - 1);
-            auto& selected = engine.backgroundEffects[engine.currentBackgroundEffect];
-            ImGui::Text("Selected effect: %s", selected.name);
-            ImGui::InputFloat4("data1", &selected.data.data1.x);
-            ImGui::InputFloat4("data2", &selected.data.data2.x);
-            ImGui::InputFloat4("data3", &selected.data.data3.x);
-            ImGui::InputFloat4("data4", &selected.data.data4.x);
-        }
-        ImGui::Checkbox("Editor sun", &engine.lighting.sunEnabled);
-        ImGui::SliderFloat4("Sunlight Color", &engine.sceneData.sunlightColor.x, 0.0f, 1.0f);
-        ImGui::SliderFloat4("Sunlight Direction", &engine.sceneData.sunlightDirection.x, -1.0f, 1.0f);
+    if (!state.postProcessingOpen) return;
+    // Existing layouts already have a dock for Files but no saved position for this panel.
+    if (const ImGuiWindow* files = ImGui::FindWindowByName("Files / Inspector"); files && files->DockId)
+        ImGui::SetNextWindowDockID(files->DockId, ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("Post-processing", &state.postProcessingOpen, ImGuiWindowFlags_NoFocusOnAppearing)) {
         ImGui::SeparatorText("Tone mapping");
         ImGui::DragFloat("Exposure", &engine.post.exposure, 0.01f, 0.01f, 32.f, "%.2f", ImGuiSliderFlags_Logarithmic);
         int tonemapOperator = static_cast<int>(engine.post.tonemapOperator);
@@ -400,6 +390,10 @@ void drawLights(VulkanEngine& engine)
 {
     if (!state.lightsOpen) return;
     if (ImGui::Begin("Lights", &state.lightsOpen, ImGuiWindowFlags_NoFocusOnAppearing)) {
+        ImGui::SeparatorText("Sun");
+        ImGui::Checkbox("Editor sun", &engine.lighting.sunEnabled);
+        ImGui::SliderFloat4("Sunlight Color", &engine.sceneData.sunlightColor.x, 0.0f, 1.0f);
+        ImGui::SliderFloat4("Sunlight Direction", &engine.sceneData.sunlightDirection.x, -1.0f, 1.0f);
         ImGui::SeparatorText("Sun shadows");
         ImGui::Checkbox("Enabled##sunShadows", &engine.shadows.enabled);
         ImGui::DragFloat("Distance", &engine.shadows.distance, 10.f, 10.f, 1e6f, "%.0f", ImGuiSliderFlags_Logarithmic);
@@ -601,7 +595,7 @@ void Editor::handleUi(VulkanEngine* engine, Camera& camera)
             ImGui::MenuItem("Scene", nullptr, &state.sceneOpen);
             ImGui::MenuItem("Files / Inspector", nullptr, &state.filesOpen);
             ImGui::MenuItem("Stats", nullptr, &state.statsOpen);
-            ImGui::MenuItem("background", nullptr, &state.backgroundOpen);
+            ImGui::MenuItem("Post-processing", nullptr, &state.postProcessingOpen);
             ImGui::MenuItem("Lights", nullptr, &state.lightsOpen);
             ImGui::Separator();
             ImGui::MenuItem("Grid", nullptr, &engine->editorGuides.showGrid);
@@ -656,7 +650,7 @@ void Editor::handleUi(VulkanEngine* engine, Camera& camera)
     drawScene();
     drawFiles();
     drawStats(*engine);
-    drawBackground(*engine);
+    drawPostProcessing(*engine);
     drawLights(*engine);
 
     const ImGuiViewport* viewport = ImGui::GetMainViewport();

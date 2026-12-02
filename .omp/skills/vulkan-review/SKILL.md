@@ -55,9 +55,9 @@ Apply only the checks relevant to the scope:
 
 ## 3. Exercise the affected path
 
-Use `skill://renderer-check` for runtime verification; do not duplicate its build/launch procedure here. Default to its Debug smoke harness for resize/presentation/lifetime scope. Inspect the report, full stdout/stderr through normal close, and actual screenshots. Existing supplied evidence can support a read-only review when it matches the current source and scenario; label its provenance and limits. Do not rerun known failures merely for confirmation.
+Run runtime verification only if the user explicitly asks. Follow `skill://renderer-check` and exercise the affected path; use the optional lifecycle harness only when window lifecycle behavior is in scope. Inspect full stdout/stderr through normal close and the rendered output. Existing supplied evidence can support a read-only review when it matches the current source and scenario; label its provenance and limits. Do not rerun known failures merely for confirmation.
 
-Add feature-specific interaction only when needed: load/unload for resource/import changes, background-effect controls for compute dependencies, or present-mode changes for that recreation path. The harness alone does not exercise those interactions. Do not infer an optimized performance result from Debug timings.
+Choose interactions that exercise the changed path: model import/replacement for resource changes, post-processing controls for compute dependencies, or present-mode changes for swapchain recreation. The lifecycle harness alone does not exercise those interactions. Do not infer an optimized performance result from Debug timings.
 
 If a CPU-state question remains, use the verified CLion MCP debugger workflow in `.omp/AGENTS.md`; recheck Debug + LLDB and preserve user sessions/breakpoints. A CPU breakpoint does not prove GPU/WSI completion. If execution is unavailable, finish the source review and explicitly mark runtime/visual validation unverified.
 

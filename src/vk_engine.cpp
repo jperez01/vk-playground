@@ -204,18 +204,12 @@ void VulkanEngine::cleanup()
 		vkDestroySampler(device, defaultSamplerNearest, nullptr);
 	}
 
-	for (auto& effect : backgroundEffects) {
-		vkDestroyPipeline(device, effect.pipeline, nullptr);
-	}
-	vkDestroyPipelineLayout(device, gradientPipelineLayout, nullptr);
-
 	vkDestroyPipeline(device, postProcessPipeline, nullptr);
 	vkDestroyPipelineLayout(device, postProcessPipelineLayout, nullptr);
 
 	vkDestroyDescriptorPool(device, globalDescriptorAllocator.pool, nullptr);
 	vkDestroyDescriptorPool(device, imguiPool, nullptr);
 
-	vkDestroyDescriptorSetLayout(device, drawImageDescriptorLayout, nullptr);
 	vkDestroyDescriptorSetLayout(device, gpuSceneDataDescriptorLayout, nullptr);
 	vkDestroyDescriptorSetLayout(device, postProcessImageLayout, nullptr);
 
@@ -232,50 +226,6 @@ void VulkanEngine::cleanup()
 
     SDL_DestroyWindow(window);
 }
-
-void VulkanEngine::initBackgroundPipelines()
-{
-	VkPipelineLayoutCreateInfo computeLayout{};
-	computeLayout.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-	computeLayout.pNext = nullptr;
-	computeLayout.pSetLayouts = &drawImageDescriptorLayout;
-	computeLayout.setLayoutCount = 1;
-
-	VkPushConstantRange pushConstant{};
-	pushConstant.offset = 0;
-	pushConstant.size = sizeof(ComputePushConstants);
-	pushConstant.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-
-	computeLayout.pPushConstantRanges = &pushConstant;
-	computeLayout.pushConstantRangeCount = 1;
-
-	VK_CHECK(vkCreatePipelineLayout(device, &computeLayout, nullptr, &gradientPipelineLayout));
-
-	ComputeEffect gradient{};
-	gradient.layout = gradientPipelineLayout;
-	gradient.name = "gradient";
-	gradient.data = {};
-
-	//default colors
-	gradient.data.data1 = glm::vec4(1, 0, 0, 1);
-	gradient.data.data2 = glm::vec4(0, 0, 1, 1);
-
-	gradient.pipeline = vkutil::createComputePipeline(device, "gradient_color.comp", gradientPipelineLayout);
-
-	ComputeEffect sky{};
-	sky.layout = gradientPipelineLayout;
-	sky.name = "sky";
-	sky.data = {};
-	//default sky parameters
-	sky.data.data1 = glm::vec4(0.1, 0.2, 0.4, 0.97);
-
-	sky.pipeline = vkutil::createComputePipeline(device, "sky.comp", gradientPipelineLayout);
-
-	//add the 2 background effects into the array
-	backgroundEffects.push_back(gradient);
-	backgroundEffects.push_back(sky);
-}
-
 
 bool VulkanEngine::beginFrame(uint32_t& swapchainImageIndex)
 {
@@ -338,31 +288,6 @@ VkCommandBuffer VulkanEngine::beginCommandBuffer()
 	return cmd;
 }
 
-// Runs the background compute effect into the draw image.
-void VulkanEngine::recordBackgroundPass(VkCommandBuffer cmd)
-{
-	ComputeEffect& effect = backgroundEffects[currentBackgroundEffect];
-	const uint32_t slot = getCurrentFrameSlot();
-
-	gpuProfiler.begin(cmd, slot, GpuPass::Background);
-
-	// Discard contents, but order the previous frame's tonemap reads before reuse.
-	vkutil::transitionImage(cmd, drawImage.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
-		VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT,
-		VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
-
-	// bind the background compute pipeline
-	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, effect.pipeline);
-
-	// bind the descriptor set containing the draw image for the compute pipeline
-	vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, gradientPipelineLayout, 0, 1, &drawImageDescriptors, 0, nullptr);
-
-	vkCmdPushConstants(cmd, gradientPipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(ComputePushConstants), &effect.data);
-	// execute the compute pipeline dispatch. We are using 16x16 workgroup size so we need to divide by it
-	vkCmdDispatch(cmd, (uint32_t)std::ceil(drawExtent.width / 16.0), (uint32_t)std::ceil(drawExtent.height / 16.0), 1);
-	gpuProfiler.end(cmd, slot, GpuPass::Background);
-}
-
 // Renders the scene geometry into the draw image with depth.
 void VulkanEngine::recordGeometryPass(VkCommandBuffer cmd)
 {
@@ -392,7 +317,11 @@ void VulkanEngine::recordGeometryPass(VkCommandBuffer cmd)
 		VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
 		VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
 		VK_IMAGE_ASPECT_DEPTH_BIT);
-	vkutil::transitionImageForColorAttachment(cmd, drawImage.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+	// Discard the old color while ordering the previous frame's bloom and tonemap reads before reuse.
+	vkutil::transitionImage(cmd, drawImage.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+		VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT,
+		VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+		VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
 
 	VkClearValue clearValue{};
 	clearValue.color = { {0.020f, 0.022f, 0.025f, 1.0f} };
@@ -610,7 +539,6 @@ void VulkanEngine::draw()
 	}
 	syncGpuSceneSlot(getCurrentFrameSlot());
 
-	recordBackgroundPass(cmd);
 	uploadSceneData(cmd);
 	recordShadowPass(cmd);
 	recordGeometryPass(cmd);
@@ -1050,7 +978,7 @@ void VulkanEngine::createRenderTargets(VkExtent2D extent)
 	VkExtent3D size = { extent.width, extent.height, 1 };
 
 	drawImage = vkutil::createImage(device, allocator, size, VK_FORMAT_R16G16B16A16_SFLOAT,
-		VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, false);
+		VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, false);
 
 	depthImage = vkutil::createImage(device, allocator, size, VK_FORMAT_D32_SFLOAT,
 		VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, false);
@@ -1059,28 +987,6 @@ void VulkanEngine::createRenderTargets(VkExtent2D extent)
 		VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, false);
 	bloomPass.resize(device, allocator, extent);
 }
-
-void VulkanEngine::writeDrawImageDescriptor()
-{
-	if (drawImageDescriptors == VK_NULL_HANDLE) {
-		return;
-	}
-
-	VkDescriptorImageInfo imgInfo{};
-	imgInfo.imageView = drawImage.imageView;
-	imgInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-
-	VkWriteDescriptorSet write{};
-	write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-	write.dstSet = drawImageDescriptors;
-	write.dstBinding = 0;
-	write.descriptorCount = 1;
-	write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-	write.pImageInfo = &imgInfo;
-
-	vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
-}
-
 
 bool VulkanEngine::createSwapchain()
 {
@@ -1208,7 +1114,6 @@ bool VulkanEngine::resizeSwapchain()
         return false;
 
     createRenderTargets(swapchainExtent);
-    writeDrawImageDescriptor();
     resizeRequested = false;
     return true;
 }
@@ -1351,7 +1256,6 @@ void VulkanEngine::initImGui()
 void VulkanEngine::initPipelines()
 {
     // COMPUTE PIPELINES
-    initBackgroundPipelines();
     initPostProcessPipeline();
     bloomPass.init(device, vkCmdPushDescriptorSetKHR);
 
@@ -1363,14 +1267,12 @@ void VulkanEngine::initPipelines()
 void VulkanEngine::initDescriptors()
 {
     // Descriptor pool for every set below. Sets and their descriptors:
-    //   draw image:                    1 set  x (1 storage image)
     //   global, per frame slot:        2 sets x (1 uniform buffer, MAX_GLOBAL_TEXTURES samplers, 2 storage buffers)
     //   cull (GpuCuller), per slot:    2 sets x (8 storage buffers, 1 uniform buffer)
-    // = 5 sets, 4 uniform buffers, 20 storage buffers, 2 * MAX_GLOBAL_TEXTURES samplers, 1 storage image.
+    // = 4 sets, 4 uniform buffers, 20 storage buffers, 2 * MAX_GLOBAL_TEXTURES samplers.
     // Ratios are descriptors per maxSets, rounded up from those totals (10 sets leave headroom).
     constexpr uint32_t maxSets = 10;
     std::vector<DescriptorAllocator::PoolSizeRatio> sizes = {
-        { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1 },
         { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1 },
         { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 },
         { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, float(FRAME_OVERLAP * MAX_GLOBAL_TEXTURES) / maxSets },
@@ -1378,11 +1280,6 @@ void VulkanEngine::initDescriptors()
 
     globalDescriptorAllocator.initPool(device, maxSets, sizes);
 
-    {
-        DescriptorLayoutBuilder builder;
-        builder.addBinding(0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
-        drawImageDescriptorLayout = builder.build(device, VK_SHADER_STAGE_COMPUTE_BIT);
-    }
     {
         DescriptorLayoutBuilder builder;
         builder.addBinding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
@@ -1398,10 +1295,6 @@ void VulkanEngine::initDescriptors()
         
         gpuSceneDataDescriptorLayout = builder.build(device, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, &extendedInfo, VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT);
     }
-
-
-    drawImageDescriptors = globalDescriptorAllocator.allocate(device, drawImageDescriptorLayout);
-    writeDrawImageDescriptor();
 
     std::array<VkBuffer, FRAME_OVERLAP> sceneUniforms;
     for (int i = 0; i < FRAME_OVERLAP; i++) {
