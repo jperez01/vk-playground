@@ -218,6 +218,8 @@ public:
     GPUSceneData sceneData;
     float importedLightScale { 0.0001f }; // multiplies every imported light; Bistro's lights arrive ~100x the editor sun
     uint32_t enabledLightCount { 0 };   // enabled scene lights last frame, before the MAX_SCENE_LIGHTS cap
+    float exposure { 1.f };                                // linear multiplier applied before tone mapping
+    uint32_t tonemapOperator { TONEMAP_ACES };             // TONEMAP_*
 
     EngineStats stats;
     GpuProfiler gpuProfiler;

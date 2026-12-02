@@ -222,12 +222,19 @@ void Model::populateTextures(const aiScene *scene) {
         {aiTextureType_AMBIENT, "texture_height"},
         {aiTextureType_LIGHTMAP, "texture_ao"},
         {aiTextureType_METALNESS, "texture_metallic"},
-        {aiTextureType_DIFFUSE_ROUGHNESS, "texture_roughness"}
+        {aiTextureType_DIFFUSE_ROUGHNESS, "texture_roughness"},
+        {aiTextureType_AMBIENT_OCCLUSION, "texture_ao"},
+        {aiTextureType_EMISSIVE, "texture_emissive"}
     };
 
     for (unsigned int i = 0; i < scene->mNumMaterials; i++) {
         aiMaterial* material = scene->mMaterials[i];
         MaterialInfo info;
+        // aiMaterial's emissive intensity is not applied: the FBX importer may already fold it into the color.
+        aiColor3D emissive(0.f, 0.f, 0.f);
+        if (material->Get(AI_MATKEY_COLOR_EMISSIVE, emissive) == aiReturn_SUCCESS) {
+            info.emissive = glm::max(glm::vec3(emissive.r, emissive.g, emissive.b), glm::vec3(0.f));
+        }
         for (auto& [assimpType, typeName] : textureTypes) {
             auto indices = loadMaterialTextures(scene, material, assimpType, typeName);
             for (uint32_t index : indices) {

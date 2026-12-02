@@ -436,6 +436,8 @@ void VulkanEngine::recordTonemapPass(VkCommandBuffer cmd)
 		VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
 
 	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, postProcessPipeline);
+	const GPUTonemapPushConstants tonemapConstants{ exposure, tonemapOperator, 0, 0 };
+	vkCmdPushConstants(cmd, postProcessPipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(tonemapConstants), &tonemapConstants);
 
 	VkDescriptorImageInfo drawInfo{ .sampler = VK_NULL_HANDLE, .imageView = drawImage.imageView, .imageLayout = VK_IMAGE_LAYOUT_GENERAL };
 	VkDescriptorImageInfo postInfo{ .sampler = VK_NULL_HANDLE, .imageView = postProcessingImage.imageView, .imageLayout = VK_IMAGE_LAYOUT_GENERAL };
@@ -1434,6 +1436,12 @@ void VulkanEngine::initPostProcessPipeline() {
 	VkPipelineLayoutCreateInfo pipelineLayoutInfo = vkinit::pipelineLayoutCreateInfo();
 	pipelineLayoutInfo.setLayoutCount = 1;
 	pipelineLayoutInfo.pSetLayouts = &postProcessImageLayout;
+	VkPushConstantRange tonemapRange{};
+	tonemapRange.offset = 0;
+	tonemapRange.size = sizeof(GPUTonemapPushConstants);
+	tonemapRange.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+	pipelineLayoutInfo.pPushConstantRanges = &tonemapRange;
+	pipelineLayoutInfo.pushConstantRangeCount = 1;
 
 	VK_CHECK(vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &postProcessPipelineLayout));
 

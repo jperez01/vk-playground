@@ -381,6 +381,12 @@ void drawBackground(VulkanEngine& engine)
         }
         ImGui::SliderFloat4("Sunlight Color", &engine.sceneData.sunlightColor.x, 0.0f, 1.0f);
         ImGui::SliderFloat4("Sunlight Direction", &engine.sceneData.sunlightDirection.x, -1.0f, 1.0f);
+        ImGui::SeparatorText("Tone mapping");
+        ImGui::DragFloat("Exposure", &engine.exposure, 0.01f, 0.01f, 32.f, "%.2f", ImGuiSliderFlags_Logarithmic);
+        int tonemapOperator = static_cast<int>(engine.tonemapOperator);
+        if (ImGui::Combo("Operator", &tonemapOperator, "ACES\0Khronos Neutral\0Reinhard\0")) {
+            engine.tonemapOperator = static_cast<uint32_t>(tonemapOperator);
+        }
     }
     ImGui::End();
 }

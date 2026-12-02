@@ -10,6 +10,8 @@ struct VertexOutput {
     [[vk::location(2)]] nointerpolation int4 outTextureIDs; // x: color, y: metal-rough, z: normal (-1: none), w: flags
     [[vk::location(3)]] float3 outWorldPos;
     [[vk::location(4)]] nointerpolation float2 outMetalRoughFactors; // x: metallic, y: roughness
+    [[vk::location(5)]] nointerpolation int4 outExtraTextureIDs; // x: emissive, y: metallic, z: roughness, w: occlusion (-1: none)
+    [[vk::location(6)]] nointerpolation float3 outEmissive;
     float4 gl_Position : SV_Position;
 };
 
@@ -30,6 +32,8 @@ VertexOutput vertexMain(uint gl_VertexIndex : SV_VertexID, uint objectIndex : SV
     GPUGLTFMaterial materialData = *object.materialBuffer;
     output.outTextureIDs = int4(materialData.colorTexID, materialData.metalRoughTexID, materialData.normalTexID, materialData.flags);
     output.outMetalRoughFactors = materialData.metal_rough_factors.xy;
+    output.outExtraTextureIDs = int4(materialData.emissiveTexID, materialData.metallicTexID, materialData.roughnessTexID, materialData.aoTexID);
+    output.outEmissive = materialData.emissiveFactors.xyz;
 
     return output;
 }
@@ -102,11 +106,23 @@ float3 directPBR(float3 N, float3 V, float3 L, float3 albedo, float roughness, f
     return (diffuse + specular) * PI * NoL * radiance;
 }
 
+float3 materialEmissive(VertexOutput input) {
+    float3 emissive = input.outEmissive;
+    if (input.outExtraTextureIDs.x >= 0) emissive *= globalTextures[input.outExtraTextureIDs.x].Sample(input.outTexCoords).xyz;
+    return emissive;
+}
+
 float3 shadePBR(VertexOutput input, float3 albedo, float3 N) {
     float3 orm = globalTextures[input.outTextureIDs.y].Sample(input.outTexCoords).xyz;
     float occlusion = orm.x;
-    float roughness = clamp(orm.y * input.outMetalRoughFactors.y, 0.045f, 1.0f);
-    float metallic = saturate(orm.z * input.outMetalRoughFactors.x);
+    float roughnessSample = orm.y;
+    float metallicSample = orm.z;
+    // Separate single-channel maps replace the matching ORM channel.
+    if (input.outExtraTextureIDs.y >= 0) metallicSample = globalTextures[input.outExtraTextureIDs.y].Sample(input.outTexCoords).x;
+    if (input.outExtraTextureIDs.z >= 0) roughnessSample = globalTextures[input.outExtraTextureIDs.z].Sample(input.outTexCoords).x;
+    if (input.outExtraTextureIDs.w >= 0) occlusion = globalTextures[input.outExtraTextureIDs.w].Sample(input.outTexCoords).x;
+    float roughness = clamp(roughnessSample * input.outMetalRoughFactors.y, 0.045f, 1.0f);
+    float metallic = saturate(metallicSample * input.outMetalRoughFactors.x);
 
     float3 V = normalize(cameraPosition() - input.outWorldPos);
     float3 direct = directPBR(N, V, normalize(-sceneData.sunlightDirection.xyz), albedo, roughness, metallic, sceneData.sunlightColor.xyz);
@@ -133,7 +149,7 @@ void fragmentMain(
             float2 mapRG = globalTextures[input.outTextureIDs.z].Sample(input.outTexCoords).xy;
             N = applyNormalMap(N, input.outWorldPos, input.outTexCoords, mapRG);
         }
-        outFragColor = float4(shadePBR(input, baseColor.xyz, N), 1.0f);
+        outFragColor = float4(shadePBR(input, baseColor.xyz, N) + materialEmissive(input), 1.0f);
         // BaseColor alpha is opacity; the opaque pipeline has no blending, so cut out instead.
         // Discarding last keeps the derivatives above well defined.
         if (baseColor.w < 0.5f) discard;
@@ -153,5 +169,5 @@ void fragmentMain(
         someColor += saturate(dot(L, Nl)) * color * radiance;
     }
 
-    outFragColor = float4(someColor, 1.0f);
+    outFragColor = float4(someColor + materialEmissive(input), 1.0f);
 }

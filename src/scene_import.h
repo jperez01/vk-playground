@@ -11,7 +11,7 @@
 #include "scene.h" // Bounds
 #include <vk_types.h> // Vertex, GPUGLTFMaterial
 
-enum class TextureRole : uint8_t { Color, MetalRough, Normal }; // picks the placeholder and the failure fallback
+enum class TextureRole : uint8_t { Color, MetalRough, Normal, Emissive, Scalar }; // picks the placeholder and the failure fallback
 
 struct TextureRequest {
     std::string key;                     // key in LoadedScene::images; the resolved file path
@@ -20,7 +20,7 @@ struct TextureRequest {
     std::vector<unsigned char> rgba;     // embedded raw texels converted to RGBA8
     uint32_t rgbaWidth { 0 }, rgbaHeight { 0 };
     TextureRole role { TextureRole::Color };
-    bool srgb { false };                 // true only for Color
+    bool srgb { false };                 // true only for Color and Emissive
 };
 
 struct MaterialImport {
@@ -28,6 +28,10 @@ struct MaterialImport {
     int colorTexture { -1 };             // index into SceneImport::textures, -1 = none
     int metalRoughTexture { -1 };
     int normalTexture { -1 };
+    int emissiveTexture { -1 };
+    int metallicTexture { -1 };
+    int roughnessTexture { -1 };
+    int aoTexture { -1 };
 };
 
 struct SurfaceImport {

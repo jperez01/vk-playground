@@ -46,7 +46,8 @@
 
 // GPUGLTFMaterial::flags
 // Textured PBR: metalRoughTexID is an occlusion(R)/roughness(G)/metalness(B) map, normalTexID a two-channel (RG)
-// tangent-space map with +green pointing down the image (DirectX convention).
+// tangent-space map with +green pointing down the image (DirectX convention). The metallic/roughness/ao texture
+// IDs, when set, override the matching channel of the ORM map.
 #define MATERIAL_FLAG_PBR_TEXTURES    1
 
 // Per object id, immutable between scene rebuilds: local bounds plus the draw's index range.
@@ -74,6 +75,18 @@ struct GPUCullPushConstants {
     GPU_UINT padding1;
 };
 
+#define TONEMAP_ACES                  0
+#define TONEMAP_KHRONOS_NEUTRAL       1
+#define TONEMAP_REINHARD              2
+
+// Tonemap pass push constants: the HDR color is multiplied by `exposure` before the operator.
+struct GPUTonemapPushConstants {
+    float exposure;
+    GPU_UINT tonemapOperator; // TONEMAP_*
+    GPU_UINT padding0;
+    GPU_UINT padding1;
+};
+
 struct Vertex {
     GPU_FLOAT3 position;
     float uv_x;
@@ -89,6 +102,11 @@ struct GPUGLTFMaterial {
     GPU_INT metalRoughTexID;
     GPU_INT normalTexID; // -1: no normal map
     GPU_INT flags;       // MATERIAL_FLAG_*
+    GPU_FLOAT4 emissiveFactors; // xyz: linear emitted radiance scale (multiplies the emissive map); w unused
+    GPU_INT emissiveTexID;  // -1: none; sRGB color map
+    GPU_INT metallicTexID;  // -1: none; single-channel (R) overrides the ORM map's metalness
+    GPU_INT roughnessTexID; // -1: none; single-channel (R) overrides the ORM map's roughness
+    GPU_INT aoTexID;        // -1: none; single-channel (R) overrides the ORM map's occlusion
 };
 
 // Per-object data read by the mesh and cull shaders, indexed by object id (= draw firstInstance).
@@ -150,13 +168,20 @@ static_assert(offsetof(Vertex, normal) == 16);
 static_assert(offsetof(Vertex, uv_y) == 28);
 static_assert(offsetof(Vertex, color) == 32);
 
-static_assert(sizeof(GPUGLTFMaterial) == 48);
+static_assert(sizeof(GPUGLTFMaterial) == 80);
 static_assert(offsetof(GPUGLTFMaterial, colorFactors) == 0);
 static_assert(offsetof(GPUGLTFMaterial, metal_rough_factors) == 16);
 static_assert(offsetof(GPUGLTFMaterial, colorTexID) == 32);
 static_assert(offsetof(GPUGLTFMaterial, metalRoughTexID) == 36);
 static_assert(offsetof(GPUGLTFMaterial, normalTexID) == 40);
 static_assert(offsetof(GPUGLTFMaterial, flags) == 44);
+static_assert(offsetof(GPUGLTFMaterial, emissiveFactors) == 48);
+static_assert(offsetof(GPUGLTFMaterial, emissiveTexID) == 64);
+static_assert(offsetof(GPUGLTFMaterial, metallicTexID) == 68);
+static_assert(offsetof(GPUGLTFMaterial, roughnessTexID) == 72);
+static_assert(offsetof(GPUGLTFMaterial, aoTexID) == 76);
+
+static_assert(sizeof(GPUTonemapPushConstants) == 16);
 
 static_assert(sizeof(GPUSceneData) == 352);
 static_assert(offsetof(GPUSceneData, view) == 0);
