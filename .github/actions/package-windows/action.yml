@@ -48,7 +48,7 @@ runs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/vk-demo-vcpkg-binaries
-        key: vcpkg-${{ runner.os }}-x64-msvc-${{ steps.tools.outputs.msvc-version }}-sdk-${{ steps.tools.outputs.sdk-version }}-cmake-${{ steps.tools.outputs.cmake-version }}-${{ steps.tools.outputs.vcpkg-ref }}-${{ hashFiles('vcpkg.json', 'scripts/ci/windows-toolchain.json') }}
+        key: vcpkg-${{ runner.os }}-x64-msvc-${{ steps.tools.outputs.msvc-version }}-sdk-${{ steps.tools.outputs.sdk-version }}-cmake-${{ steps.tools.outputs.cmake-version }}-${{ steps.tools.outputs.vcpkg-ref }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-ports/**', 'scripts/ci/windows-toolchain.json') }}
 
     - name: Configure optimized x64 build
       shell: cmd
