@@ -30,27 +30,11 @@
 #include <vk_descriptors.h>
 #include <vk_pipelines.h>
 
-struct ComputePushConstants {
-	glm::vec4 data1;
-	glm::vec4 data2;
-	glm::vec4 data3;
-	glm::vec4 data4;
-};
-
 // View > Culling. Gpu replaces CPU visibility and opaque sorting; transparent sorting stays on the CPU (GpuCuller::prepare).
 enum class CullMode : uint8_t {
     None, // every candidate surface is drawn (unculled reference)
     Cpu,  // CPU frustum test per surface, one direct draw per visible surface
     Gpu,  // compute shader decides visibility; indirect (count) draws
-};
-
-struct ComputeEffect {
-	const char* name;
-
-	VkPipeline pipeline;
-	VkPipelineLayout layout;
-
-	ComputePushConstants data;
 };
 
 struct FrameData {
@@ -181,8 +165,6 @@ public:
 
     DescriptorAllocator globalDescriptorAllocator;
 
-    VkPipelineLayout gradientPipelineLayout;
-    
     std::vector<VkImage> swapchainImages;
     std::vector<VkImageView> swapchainImageViews;
     std::vector<VkSemaphore> swapchainRenderSemaphores;
@@ -190,8 +172,6 @@ public:
     std::vector<VkFence> swapchainPresentFences;
     std::vector<bool> swapchainPresentPending;
 
-	VkDescriptorSet drawImageDescriptors = VK_NULL_HANDLE;
-	VkDescriptorSetLayout drawImageDescriptorLayout;
     uint32_t globalTextureCount{ 0 };
     std::map<std::pair<VkImageView, VkSampler>, int> globalTextureSlots;
     int addGlobalTexture(VkImageView view, VkSampler sampler);
@@ -248,9 +228,6 @@ public:
 
     EngineStats stats;
     GpuProfiler gpuProfiler;
-
-	std::vector<ComputeEffect> backgroundEffects;
-	int currentBackgroundEffect{ 0 };
 
     // initializes everything in the engine
     void init();
@@ -332,7 +309,6 @@ private:
     void gatherLights();
     bool beginFrame(uint32_t& swapchainImageIndex);
     VkCommandBuffer beginCommandBuffer();
-    void recordBackgroundPass(VkCommandBuffer cmd);
     void recordGeometryPass(VkCommandBuffer cmd);
     void recordTonemapPass(VkCommandBuffer cmd);
     void recordBlitPass(VkCommandBuffer cmd, uint32_t swapchainImageIndex);
@@ -348,12 +324,10 @@ private:
     void destroySwapchain();
 
     void createRenderTargets(VkExtent2D extent);
-    void writeDrawImageDescriptor();
 
     void initCommands();
 
     void initPipelines();
-    void initBackgroundPipelines();
 	void initPostProcessPipeline();
     void initShadowResources();
     void updateShadowCascades();

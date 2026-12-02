@@ -31,7 +31,8 @@ CONTROLS
 W/A/S/D: move (default 2 units/second). Right mouse drag in the scene area: look.
 Camera -> Move speed: adjust travel speed; Ctrl+click the slider to type a value.
 File -> Load: open additional models (OBJ, FBX, glTF and other supported formats).
-Stats: timings and present mode. Background: effect and lighting controls.
+Stats: timings and present mode. Post-processing: tone mapping and bloom.
+Lights: sun, shadows, and imported lights.
 View -> Grid / Axes: toggle editor guides. One world unit represents one metre;
 imports retain their source scale. Guides are not scene objects.
 Select a Scene tree node to attach its object gizmo. Gizmo -> Translate / Rotate /

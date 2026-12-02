@@ -47,9 +47,9 @@ A graphics engineer reading the code will spot three small bugs right away. Fixi
 
 ### 2. Compute-Generated Split-Sum IBL + Multiscattering PBR
 
-- **Where it hooks in:** Replaces the hardcoded hemisphere ambient `lerp` in [`shaders/basic.slang`](../shaders/basic.slang#L95) and procedural starfield in [`shaders/sky_comp.slang`](../shaders/sky_comp.slang).
+- **Where it hooks in:** Replaces the hardcoded hemisphere ambient `lerp` in [`shaders/basic.slang`](../shaders/basic.slang) and adds a skybox behind scene geometry.
 - **What to build:**
-  1. Load equirectangular `.hdr` / `.exr` environment maps and convert to a `R16G16B16A16_SFLOAT` cubemap in compute, rendered as a view-aligned skybox in the background pass.
+  1. Load equirectangular `.hdr` / `.exr` environment maps and convert to a `R16G16B16A16_SFLOAT` cubemap in compute, then render it as a view-aligned skybox.
   2. Project diffuse irradiance onto **Order-2 Spherical Harmonics (9 `float3` coefficients)** via parallel compute reduction (or convolve a small $32 \times 32$ irradiance cubemap).
   3. Convolve a roughness-indexed GGX specular prefiltered cubemap mip chain using Hammersley quasi-Monte Carlo importance sampling + mip-level PDF filtering to suppress fireflies.
   4. Generate a 2D split-sum BRDF LUT (`R16G16_SFLOAT`)—and optionally a Kulla-Conty multiscattering energy-compensation term so rough metals preserve energy instead of turning dark.

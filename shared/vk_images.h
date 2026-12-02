@@ -24,7 +24,6 @@ void memoryBarrier(
 	VkPipelineStageFlags2 dstStageMask,
 	VkAccessFlags2 dstAccessMask);
 
-void transitionImageForColorAttachment(VkCommandBuffer cmd, VkImage image, VkImageLayout currentLayout, VkImageLayout newLayout);
 void transitionImageForTransferSrc(VkCommandBuffer cmd, VkImage image, VkImageLayout currentLayout, VkImageLayout newLayout);
 void transitionImageForTransferDst(VkCommandBuffer cmd, VkImage image, VkImageLayout currentLayout, VkImageLayout newLayout);
 void transitionImageForShaderSampling(VkCommandBuffer cmd, VkImage image, VkImageLayout currentLayout, VkImageLayout newLayout);
