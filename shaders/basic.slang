@@ -71,9 +71,9 @@ float3 cameraPosition() {
 // Nearest-sampled depth of cascade `cascade` at uv (reverse depth: larger is closer to the light).
 float shadowDepth(int cascade, float2 uv) {
     // The slot ids come from the uniform buffer, so each branch indexes the descriptor array uniformly.
-    if (cascade == 0) return globalTextures[sceneData.shadowTexID0].SampleLevel(uv, 0.0f).x;
-    if (cascade == 1) return globalTextures[sceneData.shadowTexID1].SampleLevel(uv, 0.0f).x;
-    return globalTextures[sceneData.shadowTexID2].SampleLevel(uv, 0.0f).x;
+    if (cascade == 0) return globalTextures[sceneData.shadowTexIDs.x].SampleLevel(uv, 0.0f).x;
+    if (cascade == 1) return globalTextures[sceneData.shadowTexIDs.y].SampleLevel(uv, 0.0f).x;
+    return globalTextures[sceneData.shadowTexIDs.z].SampleLevel(uv, 0.0f).x;
 }
 
 // Fraction of the sun's light that reaches worldPos (1 = fully lit), from the cascaded shadow maps.
@@ -90,7 +90,7 @@ float sunShadow(float3 worldPos, float3 N, float3 L) {
     // Offset the receiver along its normal, most where the surface grazes the light.
     float NoL = saturate(dot(N, L));
     float texel = sceneData.cascadeTexelSize[cascade];
-    float3 p = worldPos + N * (sceneData.shadowParams.x * texel * sqrt(saturate(1.0f - NoL * NoL)));
+    float3 p = worldPos + N * (sceneData.shadowNormalBiasTexels * texel * sqrt(saturate(1.0f - NoL * NoL)));
     float4 clip = mul(sceneData.cascadeViewProj[cascade], float4(p, 1.0f));
     float2 uv = clip.xy * 0.5f + 0.5f;
     if (any(uv < 0.0f) || any(uv > 1.0f)) return 1.0f;

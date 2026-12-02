@@ -9,6 +9,7 @@
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 #define GPU_INT std::int32_t
+#define GPU_INT3 glm::ivec3
 #define GPU_UINT std::uint32_t
 #define GPU_FLOAT3 glm::vec3
 #define GPU_FLOAT4 glm::vec4
@@ -17,6 +18,7 @@
 #define GPU_HOST_DEFAULT(...) = {__VA_ARGS__}
 #else
 #define GPU_INT int
+#define GPU_INT3 int3
 #define GPU_UINT uint
 #define GPU_FLOAT3 float3
 #define GPU_FLOAT4 float4
@@ -170,21 +172,23 @@ struct GPUSceneData {
     GPU_FLOAT4 frustumPlanes[6]; // xyz: inward normal, w: offset; extractFrustumPlanes order
     GPU_UINT lightCount;
     GPU_INT shadowLightIndex; // index in the light array of the light the shadow maps belong to; -1: the editor sun
-    GPU_UINT lightPadding1;
-    GPU_UINT lightPadding2;
+    GPU_UINT padding0;
+    GPU_UINT padding1;
     // Cascaded sun shadow maps; see learning::computeShadowCascades.
     GPU_FLOAT4X4 cascadeViewProj[SHADOW_CASCADE_COUNT]; // world -> clip; reverse depth (closer to the light = larger)
     GPU_FLOAT4 cascadeSplits;     // xyz: far view-space distance of each cascade
     GPU_FLOAT4 cascadeTexelSize;  // xyz: world units per shadow texel
     GPU_FLOAT4 cascadeDepthBias;  // xyz: constant depth bias (shadow depth units)
-    GPU_INT shadowTexID0;         // global texture slots of the cascade depth maps (nearest sampler)
-    GPU_INT shadowTexID1;
-    GPU_INT shadowTexID2;
+    GPU_INT3 shadowTexIDs;        // global texture slots of the cascade depth maps (nearest sampler)
     GPU_INT shadowEnabled;        // 0: no sun shadows this frame
-    GPU_FLOAT4 shadowParams;      // x: receiver normal offset in texels
+    float shadowNormalBiasTexels; // receiver offset along its normal, in shadow texels
+    GPU_UINT padding2;
+    GPU_UINT padding3;
+    GPU_UINT padding4;
 };
 
 #undef GPU_INT
+#undef GPU_INT3
 #undef GPU_UINT
 #undef GPU_FLOAT3
 #undef GPU_FLOAT4
@@ -235,9 +239,10 @@ static_assert(offsetof(GPUSceneData, cascadeViewProj) == 352);
 static_assert(offsetof(GPUSceneData, cascadeSplits) == 544);
 static_assert(offsetof(GPUSceneData, cascadeTexelSize) == 560);
 static_assert(offsetof(GPUSceneData, cascadeDepthBias) == 576);
-static_assert(offsetof(GPUSceneData, shadowTexID0) == 592);
+static_assert(offsetof(GPUSceneData, shadowLightIndex) == 340);
+static_assert(offsetof(GPUSceneData, shadowTexIDs) == 592);
 static_assert(offsetof(GPUSceneData, shadowEnabled) == 604);
-static_assert(offsetof(GPUSceneData, shadowParams) == 608);
+static_assert(offsetof(GPUSceneData, shadowNormalBiasTexels) == 608);
 static_assert(sizeof(GPUShadowPushConstants) == 64);
 
 static_assert(sizeof(GPULight) == 64);

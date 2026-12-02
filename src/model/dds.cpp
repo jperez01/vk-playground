@@ -1,9 +1,9 @@
-#include <cmath>
-#include <fstream>
 #include "dds.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <fstream>
 
 namespace {
 
@@ -140,8 +140,9 @@ std::optional<std::array<float, 3>> ddsAverageLinearColor(const std::string& pat
         return std::nullopt;
     }
 
-    // The smallest mip is at most one 4x4 block; its texels are the image's (box filtered) average.
+    // The smallest mip must be a single block (a complete chain ends at 1x1); its texels are the image's average.
     const DdsMip& smallest = info->mips.back();
+    if (smallest.width > 4 || smallest.height > 4) return std::nullopt;
     const size_t colorOffset = smallest.offset + (info->format == DdsBlockFormat::BC1 ? 0 : 8);
     unsigned char block[8];
     file.seekg(static_cast<std::streamoff>(colorOffset));
@@ -165,12 +166,16 @@ std::optional<std::array<float, 3>> ddsAverageLinearColor(const std::string& pat
 
     uint32_t indices;
     std::memcpy(&indices, block + 4, 4);
+    // Only the texels inside the mip count; the rest of the block is padding. Texture data is sRGB, the shader sees it linear.
+    auto srgbToLinear = [](float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); };
     std::array<float, 3> sum{};
-    for (int pixel = 0; pixel < 16; pixel++) {
-        const auto& color = palette[(indices >> (2 * pixel)) & 3];
-        for (int i = 0; i < 3; i++) sum[i] += color[i];
+    for (uint32_t y = 0; y < smallest.height; y++) {
+        for (uint32_t x = 0; x < smallest.width; x++) {
+            const auto& color = palette[(indices >> (2 * (y * 4 + x))) & 3];
+            for (int i = 0; i < 3; i++) sum[i] += srgbToLinear(color[i]);
+        }
     }
-    // Texture data is sRGB; the shader sees it linear.
-    for (int i = 0; i < 3; i++) sum[i] = std::pow(sum[i] / 16.f, 2.2f);
+    const float texelCount = static_cast<float>(smallest.width * smallest.height);
+    for (int i = 0; i < 3; i++) sum[i] /= texelCount;
     return sum;
 }

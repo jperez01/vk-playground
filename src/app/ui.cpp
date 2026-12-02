@@ -379,19 +379,19 @@ void drawBackground(VulkanEngine& engine)
             ImGui::InputFloat4("data3", &selected.data.data3.x);
             ImGui::InputFloat4("data4", &selected.data.data4.x);
         }
-        ImGui::Checkbox("Editor sun", &engine.sunEnabled);
+        ImGui::Checkbox("Editor sun", &engine.lighting.sunEnabled);
         ImGui::SliderFloat4("Sunlight Color", &engine.sceneData.sunlightColor.x, 0.0f, 1.0f);
         ImGui::SliderFloat4("Sunlight Direction", &engine.sceneData.sunlightDirection.x, -1.0f, 1.0f);
         ImGui::SeparatorText("Tone mapping");
-        ImGui::DragFloat("Exposure", &engine.exposure, 0.01f, 0.01f, 32.f, "%.2f", ImGuiSliderFlags_Logarithmic);
-        int tonemapOperator = static_cast<int>(engine.tonemapOperator);
+        ImGui::DragFloat("Exposure", &engine.post.exposure, 0.01f, 0.01f, 32.f, "%.2f", ImGuiSliderFlags_Logarithmic);
+        int tonemapOperator = static_cast<int>(engine.post.tonemapOperator);
         if (ImGui::Combo("Operator", &tonemapOperator, "ACES\0Khronos Neutral\0Reinhard\0")) {
-            engine.tonemapOperator = static_cast<uint32_t>(tonemapOperator);
+            engine.post.tonemapOperator = static_cast<uint32_t>(tonemapOperator);
         }
         ImGui::SeparatorText("Bloom");
-        ImGui::Checkbox("Enabled##bloom", &engine.bloomEnabled);
-        ImGui::DragFloat("Intensity##bloom", &engine.bloomIntensity, 0.005f, 0.f, 4.f, "%.3f");
-        ImGui::DragFloat("Threshold", &engine.bloomThreshold, 0.01f, 0.f, 16.f, "%.2f");
+        ImGui::Checkbox("Enabled##bloom", &engine.post.bloomEnabled);
+        ImGui::DragFloat("Intensity##bloom", &engine.post.bloomIntensity, 0.005f, 0.f, 4.f, "%.3f");
+        ImGui::DragFloat("Threshold", &engine.post.bloomThreshold, 0.01f, 0.f, 16.f, "%.2f");
     }
     ImGui::End();
 }
@@ -401,18 +401,18 @@ void drawLights(VulkanEngine& engine)
     if (!state.lightsOpen) return;
     if (ImGui::Begin("Lights", &state.lightsOpen, ImGuiWindowFlags_NoFocusOnAppearing)) {
         ImGui::SeparatorText("Sun shadows");
-        ImGui::Checkbox("Enabled##sunShadows", &engine.shadowsEnabled);
-        ImGui::DragFloat("Distance", &engine.shadowDistance, 10.f, 10.f, 1e6f, "%.0f", ImGuiSliderFlags_Logarithmic);
-        ImGui::SliderFloat("Normal bias (texels)", &engine.shadowNormalBias, 0.f, 8.f);
-        ImGui::SliderFloat("Depth bias (texels)", &engine.shadowDepthBias, 0.f, 8.f);
+        ImGui::Checkbox("Enabled##sunShadows", &engine.shadows.enabled);
+        ImGui::DragFloat("Distance", &engine.shadows.distance, 10.f, 10.f, 1e6f, "%.0f", ImGuiSliderFlags_Logarithmic);
+        ImGui::SliderFloat("Normal bias (texels)", &engine.shadows.normalBiasTexels, 0.f, 8.f);
+        ImGui::SliderFloat("Depth bias (texels)", &engine.shadows.depthBiasTexels, 0.f, 8.f);
         ImGui::SeparatorText("Lights");
-        ImGui::DragFloat("Directional scale", &engine.importedDirectionalScale, 0.0001f, 0.f, 100.f, "%.5f",
+        ImGui::DragFloat("Directional scale", &engine.lighting.directionalScale, 0.0001f, 0.f, 100.f, "%.5f",
             ImGuiSliderFlags_Logarithmic);
-        ImGui::DragFloat("Point/spot scale", &engine.importedPunctualScale, 0.00001f, 0.f, 100.f, "%.6f",
+        ImGui::DragFloat("Point/spot scale", &engine.lighting.punctualScale, 0.00001f, 0.f, 100.f, "%.6f",
             ImGuiSliderFlags_Logarithmic);
-        ImGui::Checkbox("Emissive lights", &engine.emissiveLightsEnabled);
-        ImGui::DragFloat("Emissive scale", &engine.importedEmissiveScale, 1.f, 0.f, 1e6f, "%.1f", ImGuiSliderFlags_Logarithmic);
-        ImGui::Text("Uploaded %u of %u enabled (max %d)", engine.sceneData.lightCount, engine.enabledLightCount, MAX_SCENE_LIGHTS);
+        ImGui::Checkbox("Emissive lights", &engine.lighting.emissiveLights);
+        ImGui::DragFloat("Emissive scale", &engine.lighting.emissiveScale, 1.f, 0.f, 1e6f, "%.1f", ImGuiSliderFlags_Logarithmic);
+        ImGui::Text("Uploaded %u of %u enabled (max %d)", engine.sceneData.lightCount, engine.stats.enabledLights, MAX_SCENE_LIGHTS);
 
         const auto drawLight = [](SceneLight& light, size_t index) {
             const char* typeName = light.type == LightType::Directional ? "Directional"
