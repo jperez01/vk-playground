@@ -14,6 +14,7 @@ public:
     VkPipelineDepthStencilStateCreateInfo depthStencil;
     VkPipelineRenderingCreateInfo renderInfo;
     VkFormat colorAttachmentformat;
+    bool depthOnly { false };
 
 	PipelineBuilder(){ clear(); }
 
@@ -31,6 +32,7 @@ public:
 
     void setColorAttachmentFormat(VkFormat format);
 	void setDepthFormat(VkFormat format);
+	void setDepthOnly(); // no color attachment: a depth-only pass
 	void disableDepthTest();
     void enableDepthTest(bool depthWriteEnable,VkCompareOp op);
 };

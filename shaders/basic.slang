@@ -68,6 +68,56 @@ float3 cameraPosition() {
     return -mul(transpose(R), t);
 }
 
+// Nearest-sampled depth of cascade `cascade` at uv (reverse depth: larger is closer to the light).
+float shadowDepth(int cascade, float2 uv) {
+    // The slot ids come from the uniform buffer, so each branch indexes the descriptor array uniformly.
+    if (cascade == 0) return globalTextures[sceneData.shadowTexID0].SampleLevel(uv, 0.0f).x;
+    if (cascade == 1) return globalTextures[sceneData.shadowTexID1].SampleLevel(uv, 0.0f).x;
+    return globalTextures[sceneData.shadowTexID2].SampleLevel(uv, 0.0f).x;
+}
+
+// Fraction of the sun's light that reaches worldPos (1 = fully lit), from the cascaded shadow maps.
+// N is the geometric normal, L points toward the sun.
+float sunShadow(float3 worldPos, float3 N, float3 L) {
+    if (sceneData.shadowEnabled == 0) return 1.0f;
+
+    float viewDepth = -mul(sceneData.view, float4(worldPos, 1.0f)).z;
+    int cascade = 0;
+    if (viewDepth > sceneData.cascadeSplits.x) cascade = 1;
+    if (viewDepth > sceneData.cascadeSplits.y) cascade = 2;
+    if (viewDepth > sceneData.cascadeSplits.z) return 1.0f;
+
+    // Offset the receiver along its normal, most where the surface grazes the light.
+    float NoL = saturate(dot(N, L));
+    float texel = sceneData.cascadeTexelSize[cascade];
+    float3 p = worldPos + N * (sceneData.shadowParams.x * texel * sqrt(saturate(1.0f - NoL * NoL)));
+    float4 clip = mul(sceneData.cascadeViewProj[cascade], float4(p, 1.0f));
+    float2 uv = clip.xy * 0.5f + 0.5f;
+    if (any(uv < 0.0f) || any(uv > 1.0f)) return 1.0f;
+
+    float receiver = clip.z + sceneData.cascadeDepthBias[cascade];
+    // Box filter 3 texels wide with bilinear edge weights: compare the 4x4 texels around the point and weight the
+    // outer ring by the fractional position, so the result changes smoothly instead of in texel steps.
+    float2 texelPos = uv * float(SHADOW_MAP_SIZE) - 0.5f;
+    float2 base = floor(texelPos);
+    float2 fractional = texelPos - base;
+    float lit = 0.0f;
+    for (int y = -1; y <= 2; y++) {
+        float wy = y == -1 ? 1.0f - fractional.y : (y == 2 ? fractional.y : 1.0f);
+        for (int x = -1; x <= 2; x++) {
+            float wx = x == -1 ? 1.0f - fractional.x : (x == 2 ? fractional.x : 1.0f);
+            float2 tap = (base + float2(x, y) + 0.5f) / float(SHADOW_MAP_SIZE);
+            lit += wx * wy * (shadowDepth(cascade, tap) > receiver ? 0.0f : 1.0f);
+        }
+    }
+    return lit / 9.0f;
+}
+
+// Shadow term for light `index` (-1: the editor sun); only the light the shadow maps were rendered for is shadowed.
+float lightVisibility(int index, float3 worldPos, float3 N, float3 L) {
+    return index == sceneData.shadowLightIndex ? sunShadow(worldPos, N, L) : 1.0f;
+}
+
 // Radiance arriving from `light` at worldPos (before the BRDF); L points toward the light.
 float3 lightRadiance(GPULight light, float3 worldPos, out float3 L) {
     if (light.type == LIGHT_TYPE_DIRECTIONAL) {
@@ -125,10 +175,14 @@ float3 shadePBR(VertexOutput input, float3 albedo, float3 N) {
     float metallic = saturate(metallicSample * input.outMetalRoughFactors.x);
 
     float3 V = normalize(cameraPosition() - input.outWorldPos);
-    float3 direct = directPBR(N, V, normalize(-sceneData.sunlightDirection.xyz), albedo, roughness, metallic, sceneData.sunlightColor.xyz);
+    float3 Lsun = normalize(-sceneData.sunlightDirection.xyz);
+    float3 Ngeo = normalize(input.outNormal);
+    float3 direct = directPBR(N, V, Lsun, albedo, roughness, metallic,
+        sceneData.sunlightColor.xyz * lightVisibility(-1, input.outWorldPos, Ngeo, Lsun));
     for (uint i = 0; i < sceneData.lightCount; i++) {
         float3 L;
         float3 radiance = lightRadiance(sceneLights[i], input.outWorldPos, L);
+        radiance *= lightVisibility((int)i, input.outWorldPos, Ngeo, L);
         direct += directPBR(N, V, L, albedo, roughness, metallic, radiance);
     }
 
@@ -160,12 +214,13 @@ void fragmentMain(
     float3 lightDir = -sceneData.sunlightDirection.xyz;
     float multiplier = dot(lightDir, normalize(input.outNormal));
 
-    float3 someColor = multiplier * color * sceneData.sunlightColor.xyz;
-
     float3 Nl = normalize(input.outNormal);
+    float3 someColor = multiplier * color * sceneData.sunlightColor.xyz * lightVisibility(-1, input.outWorldPos, Nl, normalize(lightDir));
+
     for (uint i = 0; i < sceneData.lightCount; i++) {
         float3 L;
         float3 radiance = lightRadiance(sceneLights[i], input.outWorldPos, L);
+        radiance *= lightVisibility((int)i, input.outWorldPos, Nl, L);
         someColor += saturate(dot(L, Nl)) * color * radiance;
     }
 

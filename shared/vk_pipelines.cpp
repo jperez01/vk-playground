@@ -22,6 +22,8 @@ void PipelineBuilder::clear()
 
     renderInfo = { .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO };
 
+    depthOnly = false;
+
     shaderStages.clear();
 }
 
@@ -44,8 +46,8 @@ VkPipeline PipelineBuilder::buildPipeline(VkDevice device)
 
     colorBlending.logicOpEnable = VK_FALSE;
     colorBlending.logicOp = VK_LOGIC_OP_COPY;
-    colorBlending.attachmentCount = 1;
-    colorBlending.pAttachments = &colorBlendAttachment;
+    colorBlending.attachmentCount = depthOnly ? 0 : 1;
+    colorBlending.pAttachments = depthOnly ? nullptr : &colorBlendAttachment;
 
     // completely clear VertexInputStateCreateInfo, as we have no need for it
     VkPipelineVertexInputStateCreateInfo _vertexInputInfo = { .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
@@ -181,6 +183,13 @@ void PipelineBuilder::setColorAttachmentFormat(VkFormat format)
 void PipelineBuilder::setDepthFormat(VkFormat format)
 {
     renderInfo.depthAttachmentFormat = format;
+}
+
+void PipelineBuilder::setDepthOnly()
+{
+    depthOnly = true;
+    renderInfo.colorAttachmentCount = 0;
+    renderInfo.pColorAttachmentFormats = nullptr;
 }
 
 void PipelineBuilder::disableDepthTest()

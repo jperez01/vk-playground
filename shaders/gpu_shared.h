@@ -87,6 +87,14 @@ struct GPUTonemapPushConstants {
     GPU_UINT padding1;
 };
 
+#define SHADOW_CASCADE_COUNT          3
+#define SHADOW_MAP_SIZE               2048
+
+// Shadow depth pass push constants (vertex stage).
+struct GPUShadowPushConstants {
+    GPU_FLOAT4X4 lightViewProj;
+};
+
 struct Vertex {
     GPU_FLOAT3 position;
     float uv_x;
@@ -141,9 +149,19 @@ struct GPUSceneData {
     GPU_FLOAT4 sunlightColor GPU_HOST_DEFAULT(1.0f, 1.0f, 1.0f, 0.0f);
     GPU_FLOAT4 frustumPlanes[6]; // xyz: inward normal, w: offset; extractFrustumPlanes order
     GPU_UINT lightCount;
-    GPU_UINT lightPadding0;
+    GPU_INT shadowLightIndex; // index in the light array of the light the shadow maps belong to; -1: the editor sun
     GPU_UINT lightPadding1;
     GPU_UINT lightPadding2;
+    // Cascaded sun shadow maps; see learning::computeShadowCascades.
+    GPU_FLOAT4X4 cascadeViewProj[SHADOW_CASCADE_COUNT]; // world -> clip; reverse depth (closer to the light = larger)
+    GPU_FLOAT4 cascadeSplits;     // xyz: far view-space distance of each cascade
+    GPU_FLOAT4 cascadeTexelSize;  // xyz: world units per shadow texel
+    GPU_FLOAT4 cascadeDepthBias;  // xyz: constant depth bias (shadow depth units)
+    GPU_INT shadowTexID0;         // global texture slots of the cascade depth maps (nearest sampler)
+    GPU_INT shadowTexID1;
+    GPU_INT shadowTexID2;
+    GPU_INT shadowEnabled;        // 0: no sun shadows this frame
+    GPU_FLOAT4 shadowParams;      // x: receiver normal offset in texels
 };
 
 #undef GPU_INT
@@ -183,7 +201,7 @@ static_assert(offsetof(GPUGLTFMaterial, aoTexID) == 76);
 
 static_assert(sizeof(GPUTonemapPushConstants) == 16);
 
-static_assert(sizeof(GPUSceneData) == 352);
+static_assert(sizeof(GPUSceneData) == 624);
 static_assert(offsetof(GPUSceneData, view) == 0);
 static_assert(offsetof(GPUSceneData, proj) == 64);
 static_assert(offsetof(GPUSceneData, viewproj) == 128);
@@ -192,6 +210,14 @@ static_assert(offsetof(GPUSceneData, sunlightDirection) == 208);
 static_assert(offsetof(GPUSceneData, sunlightColor) == 224);
 static_assert(offsetof(GPUSceneData, frustumPlanes) == 240);
 static_assert(offsetof(GPUSceneData, lightCount) == 336);
+static_assert(offsetof(GPUSceneData, cascadeViewProj) == 352);
+static_assert(offsetof(GPUSceneData, cascadeSplits) == 544);
+static_assert(offsetof(GPUSceneData, cascadeTexelSize) == 560);
+static_assert(offsetof(GPUSceneData, cascadeDepthBias) == 576);
+static_assert(offsetof(GPUSceneData, shadowTexID0) == 592);
+static_assert(offsetof(GPUSceneData, shadowEnabled) == 604);
+static_assert(offsetof(GPUSceneData, shadowParams) == 608);
+static_assert(sizeof(GPUShadowPushConstants) == 64);
 
 static_assert(sizeof(GPULight) == 64);
 static_assert(offsetof(GPULight, position) == 0);

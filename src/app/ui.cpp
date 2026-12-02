@@ -379,6 +379,7 @@ void drawBackground(VulkanEngine& engine)
             ImGui::InputFloat4("data3", &selected.data.data3.x);
             ImGui::InputFloat4("data4", &selected.data.data4.x);
         }
+        ImGui::Checkbox("Editor sun", &engine.sunEnabled);
         ImGui::SliderFloat4("Sunlight Color", &engine.sceneData.sunlightColor.x, 0.0f, 1.0f);
         ImGui::SliderFloat4("Sunlight Direction", &engine.sceneData.sunlightDirection.x, -1.0f, 1.0f);
         ImGui::SeparatorText("Tone mapping");
@@ -395,7 +396,15 @@ void drawLights(VulkanEngine& engine)
 {
     if (!state.lightsOpen) return;
     if (ImGui::Begin("Lights", &state.lightsOpen, ImGuiWindowFlags_NoFocusOnAppearing)) {
-        ImGui::DragFloat("Imported light scale", &engine.importedLightScale, 0.001f, 0.f, 100.f, "%.4f",
+        ImGui::SeparatorText("Sun shadows");
+        ImGui::Checkbox("Enabled##sunShadows", &engine.shadowsEnabled);
+        ImGui::DragFloat("Distance", &engine.shadowDistance, 10.f, 10.f, 1e6f, "%.0f", ImGuiSliderFlags_Logarithmic);
+        ImGui::SliderFloat("Normal bias (texels)", &engine.shadowNormalBias, 0.f, 8.f);
+        ImGui::SliderFloat("Depth bias (texels)", &engine.shadowDepthBias, 0.f, 8.f);
+        ImGui::SeparatorText("Lights");
+        ImGui::DragFloat("Directional scale", &engine.importedDirectionalScale, 0.0001f, 0.f, 100.f, "%.5f",
+            ImGuiSliderFlags_Logarithmic);
+        ImGui::DragFloat("Point/spot scale", &engine.importedPunctualScale, 0.00001f, 0.f, 100.f, "%.6f",
             ImGuiSliderFlags_Logarithmic);
         ImGui::Text("Uploaded %u of %u enabled (max %d)", engine.sceneData.lightCount, engine.enabledLightCount, MAX_SCENE_LIGHTS);
 
@@ -426,8 +435,17 @@ void drawLights(VulkanEngine& engine)
                         }
                         if (light.type != LightType::Directional)
                             ImGui::Text("Position %.1f %.1f %.1f", light.position.x, light.position.y, light.position.z);
-                        if (light.type != LightType::Point)
-                            ImGui::Text("Direction %.2f %.2f %.2f", light.direction.x, light.direction.y, light.direction.z);
+                        if (light.type != LightType::Point) {
+                            // Edited as pitch (negative points down) and yaw around +Y, so the direction stays normalized.
+                            const glm::vec3 direction = glm::normalize(light.direction);
+                            float pitch = std::asin(std::clamp(direction.y, -1.f, 1.f));
+                            float yaw = std::atan2(direction.z, direction.x);
+                            const bool pitchChanged = ImGui::SliderAngle("Pitch", &pitch, -90.f, 90.f);
+                            const bool yawChanged = ImGui::SliderAngle("Yaw", &yaw, -180.f, 180.f);
+                            if (pitchChanged || yawChanged) {
+                                light.direction = glm::vec3(std::cos(pitch) * std::cos(yaw), std::sin(pitch), std::cos(pitch) * std::sin(yaw));
+                            }
+                        }
                         ImGui::TreePop();
                     }
                     ImGui::PopID();
