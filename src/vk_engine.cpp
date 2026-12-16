@@ -166,6 +166,7 @@ void VulkanEngine::cleanup()
 	depthImage = {};
 	shadowPass.destroy(device);
 	bloomPass.destroy(device);
+	depthPyramidPass.destroy(device);
 	postProcessingImage = {};
 	whiteImage = {};
 	blackImage = {};
@@ -312,8 +313,8 @@ void VulkanEngine::recordGeometryPass(VkCommandBuffer cmd)
 		depthImage.image,
 		VK_IMAGE_LAYOUT_UNDEFINED,
 		VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-		VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-		VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+		VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+		VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
 		VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
 		VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
 		VK_IMAGE_ASPECT_DEPTH_BIT);
@@ -354,6 +355,12 @@ void VulkanEngine::recordGeometryPass(VkCommandBuffer cmd)
 		VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
 		VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT);
 	gpuProfiler.end(cmd, slot, GpuPass::Geometry);
+}
+
+// Builds the depth pyramid from the finished geometry depth (see DepthPyramidPass).
+void VulkanEngine::recordDepthPyramidPass(VkCommandBuffer cmd)
+{
+	depthPyramidPass.record(cmd, getCurrentFrameSlot(), depthImage, drawExtent);
 }
 
 // Builds the bloom chain from the HDR draw image (see BloomPass).
@@ -542,6 +549,7 @@ void VulkanEngine::draw()
 	uploadSceneData(cmd);
 	recordShadowPass(cmd);
 	recordGeometryPass(cmd);
+	recordDepthPyramidPass(cmd);
 	recordBloomPass(cmd);
 	recordTonemapPass(cmd);
 	recordBlitPass(cmd, swapchainImageIndex);
@@ -914,6 +922,8 @@ void VulkanEngine::initVulkan()
     requiredFeatures.drawIndirectFirstInstance = VK_TRUE;
     // One vkCmdDrawIndexedIndirect submits a run of records.
     requiredFeatures.multiDrawIndirect = VK_TRUE;
+    // The depth pyramid indexes its mip array with a push constant.
+    requiredFeatures.shaderStorageImageArrayDynamicIndexing = VK_TRUE;
     vkb::PhysicalDevice physicalDevice = selector.set_minimum_version(1, 3)
         .set_required_features(requiredFeatures)
         .set_required_features_13(features13)
@@ -981,11 +991,12 @@ void VulkanEngine::createRenderTargets(VkExtent2D extent)
 		VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, false);
 
 	depthImage = vkutil::createImage(device, allocator, size, VK_FORMAT_D32_SFLOAT,
-		VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, false);
+		VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, false);
 
 	postProcessingImage = vkutil::createImage(device, allocator, size, VK_FORMAT_R16G16B16A16_SFLOAT,
 		VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, false);
 	bloomPass.resize(device, allocator, extent);
+	depthPyramidPass.resize(device, allocator, extent);
 }
 
 bool VulkanEngine::createSwapchain()
@@ -1258,6 +1269,7 @@ void VulkanEngine::initPipelines()
     // COMPUTE PIPELINES
     initPostProcessPipeline();
     bloomPass.init(device, vkCmdPushDescriptorSetKHR);
+    depthPyramidPass.init(device, vkCmdPushDescriptorSetKHR);
 
     meshPipelines.buildPipelines(this);
     editorGuides.init(device, gpuSceneDataDescriptorLayout, drawImage.imageFormat, depthImage.imageFormat);

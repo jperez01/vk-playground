@@ -26,6 +26,7 @@
 #include "asset_streamer.h"
 #include "shadow_pass.h"
 #include "bloom_pass.h"
+#include "depth_pyramid_pass.h"
 #include <vk_deletion_queue.h>
 #include <vk_descriptors.h>
 #include <vk_pipelines.h>
@@ -291,6 +292,7 @@ private:
     CpuDrawList cpuDrawList;
     ShadowPass shadowPass;
     BloomPass bloomPass;
+    DepthPyramidPass depthPyramidPass;
     UploadedLights uploadedLights;
 
     // Rebuilds the GpuScene and records its upload; frames in flight keep the old buffers and each slot rebinds on its turn.
@@ -333,6 +335,7 @@ private:
     void updateShadowCascades();
     void recordShadowPass(VkCommandBuffer cmd);
     void recordBloomPass(VkCommandBuffer cmd);
+    void recordDepthPyramidPass(VkCommandBuffer cmd);
 
     void initDescriptors();
 

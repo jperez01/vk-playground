@@ -6,11 +6,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <glm/mat4x4.hpp>
+#include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 #define GPU_INT std::int32_t
 #define GPU_INT3 glm::ivec3
 #define GPU_UINT std::uint32_t
+#define GPU_UINT2 glm::uvec2
 #define GPU_FLOAT3 glm::vec3
 #define GPU_FLOAT4 glm::vec4
 #define GPU_FLOAT4X4 glm::mat4
@@ -20,6 +22,7 @@
 #define GPU_INT int
 #define GPU_INT3 int3
 #define GPU_UINT uint
+#define GPU_UINT2 uint2
 #define GPU_FLOAT3 float3
 #define GPU_FLOAT4 float4
 #define GPU_FLOAT4X4 float4x4
@@ -107,6 +110,15 @@ struct GPUBloomPushConstants {
     GPU_UINT mode;            // BLOOM_MODE_*
     GPU_UINT padding0;
     GPU_UINT padding1;
+};
+
+// Depth pyramid push constants. Pass 1 (baseMip 0) reads the geometry depth; pass 2 (baseMip 6) reads mip 5 of the
+// pyramid. Both passes receive the extents of pass 1.
+struct GPUDepthPyramidPushConstants {
+    GPU_UINT2 viewportExtent; // valid geometry depth region
+    GPU_UINT2 paddedExtent;   // viewport rounded up to a power of two per axis
+    GPU_UINT mipCount;        // total mips in the pyramid
+    GPU_UINT baseMip;         // first mip this pass writes
 };
 
 #define SHADOW_CASCADE_COUNT          3
@@ -225,6 +237,7 @@ static_assert(offsetof(GPUGLTFMaterial, aoTexID) == 76);
 
 static_assert(sizeof(GPUTonemapPushConstants) == 32);
 static_assert(sizeof(GPUBloomPushConstants) == 32);
+static_assert(sizeof(GPUDepthPyramidPushConstants) == 24);
 
 static_assert(sizeof(GPUSceneData) == 624);
 static_assert(offsetof(GPUSceneData, view) == 0);
