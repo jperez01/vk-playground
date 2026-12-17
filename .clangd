@@ -1,0 +1,18 @@
+CompileFlags:
+  CompilationDatabase: cmake-build-relwithdebinfo
+Diagnostics:
+  ClangTidy:
+    Add: [bugprone-*, performance-*]
+    # Too noisy for graphics code: index math and Vulkan struct setup trip these constantly.
+    Remove:
+      - bugprone-easily-swappable-parameters
+      - bugprone-narrowing-conversions
+      - bugprone-implicit-widening-of-multiplication-result
+---
+If:
+  PathMatch: third_party/.*
+Index:
+  Background: Skip
+Diagnostics:
+  ClangTidy:
+    Remove: ['*']

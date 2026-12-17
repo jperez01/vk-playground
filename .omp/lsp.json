@@ -3,7 +3,7 @@
     "clangd": {
       "command": "clangd",
       "args": [
-        "--compile-commands-dir=cmake-build-relwithdebinfo-visual-studio",
+        "--compile-commands-dir=cmake-build-relwithdebinfo",
         "--background-index"
       ],
       "fileTypes": [".c", ".h", ".cc", ".hh", ".cpp", ".hpp", ".cxx", ".hxx"],

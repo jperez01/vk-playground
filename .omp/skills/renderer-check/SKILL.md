@@ -35,7 +35,7 @@ Manual build in an x64 Visual Studio developer shell, in `cmd.exe` from the repo
 
 ```bat
 call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvarsall.bat" x64
-cmake --build cmake-build-debug-visual-studio --target demo
+cmake --build cmake-build-debug --target demo
 ```
 
 `build.bat` wraps the same Debug workflow with local absolute paths. On another machine, resolve its installed toolchain instead of copying those paths blindly. If a command fails, stop that command sequence and inspect the failure before launching anything.
