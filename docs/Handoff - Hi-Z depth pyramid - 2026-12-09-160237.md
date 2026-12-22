@@ -36,12 +36,12 @@ The learner wrote the pyramid shader logic (see the history of `76c04f6`) and mo
 
 ## Current state and evidence
 
-- After the runs below, a cleanup pass changed both shaders, the cull push constants and counters, the mesh-pass helpers, and made the pyramid build only when the occlusion test reads it. Build and `spirv-val` pass; it has not been run.
+- After the runs below, a cleanup pass changed both shaders, the cull push constants and counters, the mesh-pass helpers, and made the pyramid build only when the occlusion test reads it. Build and `spirv-val` pass. The user then reported that the Debug checks passed: large occluded count with nothing missing, zero count and near-zero pyramid time with occlusion off, and no `ERROR` or `HAZARD` lines after a resize and close. That log was not reviewed by the assistant, and the new pyramid mips have not been compared in a capture.
 
 - RelWithDebInfo build passes on arm64 with Visual Studio's CMake and Ninja.
 - Pyramid values: all 12 mips of one 3072x1920 Nsight capture matched a CPU minimum-reduction of the captured depth. The capture predates the two-phase changes.
 - The user ran the two-phase demo and reported that it works.
 - Debug run by the user with both Bistro files loaded: the log had no validation errors and no synchronization hazards. It had a duplicate-layer warning and best-practices warnings about small dedicated allocations. It followed the fix that added a `SAMPLED_IMAGE` size to the descriptor pool for the cull pyramid binding. The log does not show which interactions were exercised.
 - With occlusion on, one Bistro view drew 727 of 3653 surfaces and counted 2411 as occluded.
-- Not verified: resize and the occlusion toggle under validation, odd or smaller viewports, performance with the test on and off.
+- Not verified: odd or smaller viewports, performance with the test on and off.
 - RenderDoc (x64) cannot capture the arm64 demo. Use Nsight Graphics.
