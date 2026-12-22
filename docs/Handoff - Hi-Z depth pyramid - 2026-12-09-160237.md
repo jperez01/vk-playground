@@ -15,8 +15,8 @@ Stats shows an occluded count, and **View -> Occlusion culling** toggles the tes
   - Pass 1 (`baseMip = 0`): one group per 64x64 depth tile, writes mips 0 to 5. Mips 0 and 1 come from registers; mips 2 to 5 use `groupshared` ping-pong.
   - Barrier, then pass 2 (`baseMip = 6`): one group reads mip 5 and writes mips 6 to 11. Runs only if `mipCount > 6`.
 - **One push field, `baseMip`**, selects everything: `baseMip == 0` reads `geometryDepth`, otherwise `pyramidMips[baseMip - 1]`. `mipCount` is the total pyramid size. A pass writes mips `baseMip` to `min(mipCount, baseMip + 6) - 1` (`MipsPerPass = 6 = log2(TileSize)`). The learner chose this over a separate source-selector field.
-- **`level` in the loop is the absolute mip number.** `currentTileSize` and `destinationTileSize` are relative to the pass (`TileSize >> 2` = 16 at the first loop level). `sourceExtent() = paddedExtent >> baseMip` replaces `paddedExtent` for the group skip, the source bounds check, and `destinationExtents`.
-- Mip 1 is not stored for sharing from other lanes. A lane's four mip 0 values are its own 2x2 patch, so mip 1 is the `min` of its registers (`mip1Depth`). The loop's first level (`baseMip + 2`) reads buffer `((baseMip + 2) & 1) ^ 1`, so the publish step writes `(baseMip & 1) ^ 1`.
+- **`level` in the loop is the absolute mip number.** `currentTileSize` and `destinationTileSize` are relative to the pass (`TileSize >> 2` = 16 at the first loop level). `sourceExtent()` and `mipExtent(mip)` give the source and destination sizes; each axis stops at 1.
+- Mip 1 is not stored for sharing from other lanes. A lane's four mip 0 values are its own 2x2 patch, so mip 1 is the `min` of its registers (`mip1Depth`). The publish step writes buffer 0, and `readBuf` swaps after each loop level.
 - Shared memory: `sharedMipDepth[2][16][16]` ping-pong (2 KB total). Largest shared level is mip 1 (16x16). One barrier per level; it also stops level N+1 from overwriting a buffer level N may still read.
 - Host (assistant-owned): `DepthPyramidPass` (`src/depth_pyramid_pass.{h,cpp}`), one `R32_SFLOAT` pyramid per frame slot with one single-mip view per level, push descriptor with depth as a sampled image and 12 storage views. Unused storage slots reuse the last real mip view (never indexed). Recorded in `VulkanEngine::draw()` between geometry and bloom. Depth image gained `SAMPLED` usage. The geometry pass's depth transition now also waits on compute reads (prior frame's pyramid pass). The device now requires `shaderStorageImageArrayDynamicIndexing`.
 - Push constants live in `shaders/gpu_shared.h` as `GPUDepthPyramidPushConstants` (24 bytes, `static_assert`ed, new `GPU_UINT2` macro). The shader includes that header instead of declaring its own struct.
@@ -35,6 +35,8 @@ Stats shows an occluded count, and **View -> Occlusion culling** toggles the tes
 The learner wrote the pyramid shader logic (see the history of `76c04f6`) and most of `isBoxUnoccluded`. The assistant wrote the pixel clamp, the rectangle size, the four texel reads, and the two-phase host code and shader flow. In learning mode, give the facts and a worked example with each task, and show a diagram for geometry.
 
 ## Current state and evidence
+
+- After the runs below, a cleanup pass changed both shaders, the cull push constants and counters, the mesh-pass helpers, and made the pyramid build only when the occlusion test reads it. Build and `spirv-val` pass; it has not been run.
 
 - RelWithDebInfo build passes on arm64 with Visual Studio's CMake and Ninja.
 - Pyramid values: all 12 mips of one 3072x1920 Nsight capture matched a CPU minimum-reduction of the captured depth. The capture predates the two-phase changes.

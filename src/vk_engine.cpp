@@ -354,7 +354,7 @@ void VulkanEngine::recordLateGeometryPass(VkCommandBuffer cmd)
 	if (cullMode == CullMode::Gpu) {
 		const auto start = std::chrono::steady_clock::now();
 		if (!gpuScene.empty()) {
-			gpuCuller.recordLate(cmd, slot, gpuScene);
+			gpuCuller.recordLate(cmd, slot);
 		}
 		// The late draws load and extend the early pass's color and depth.
 		vkutil::memoryBarrier(cmd,
@@ -389,12 +389,15 @@ void VulkanEngine::recordLateGeometryPass(VkCommandBuffer cmd)
 	gpuProfiler.end(cmd, slot, GpuPass::LateGeometry);
 }
 
-// Builds the depth pyramid from the finished geometry depth (see DepthPyramidPass).
+// Builds the depth pyramid from the early geometry depth, when the late cull will read it (see DepthPyramidPass).
 void VulkanEngine::recordDepthPyramidPass(VkCommandBuffer cmd)
 {
 	const uint32_t slot = getCurrentFrameSlot();
+	// The profiler needs both queries every frame, even when nothing is recorded between them.
 	gpuProfiler.begin(cmd, slot, GpuPass::DepthPyramid);
-	depthPyramidPass.record(cmd, slot, depthImage, drawExtent);
+	if (cullMode == CullMode::Gpu && occlusionCulling && !gpuScene.empty()) {
+		depthPyramidPass.record(cmd, slot, depthImage, drawExtent);
+	}
 	gpuProfiler.end(cmd, slot, GpuPass::DepthPyramid);
 }
 
@@ -685,28 +688,27 @@ void setTransparentState(VkCommandBuffer cmd) {
     vkCmdSetDepthCompareOp(cmd, VK_COMPARE_OP_GREATER_OR_EQUAL);
 }
 
-// Records the mesh passes in order: opaque state + opaque draws, editor guides, transparent state + transparent draws.
-// Null `guides` stops after the opaque draws. Viewport and scissor are dynamic state set once here; the guide pipeline
-// sets the same values itself, so they hold across it. Both callables receive the binder; guides replace the mesh
-// bindings, so it is invalidated after them.
-template <class DrawOpaque, class DrawTransparent>
-void recordMeshPasses(VkCommandBuffer cmd, VkDescriptorSet globalDescriptor, const EditorGuides* guides,
-    const glm::mat4& viewProjection, VkExtent2D extent, DrawOpaque&& drawOpaque, DrawTransparent&& drawTransparent)
+// Sets the dynamic viewport, scissor and opaque state, then records the opaque draws.
+template <class DrawOpaque>
+void recordOpaqueDraws(VkCommandBuffer cmd, SurfaceBinder& binder, VkExtent2D extent, DrawOpaque&& drawOpaque)
 {
     const VkViewport viewport{ 0.f, 0.f, static_cast<float>(extent.width), static_cast<float>(extent.height), 0.f, 1.f };
     const VkRect2D scissor{ { 0, 0 }, extent };
     vkCmdSetViewport(cmd, 0, 1, &viewport);
     vkCmdSetScissor(cmd, 0, 1, &scissor);
 
-    SurfaceBinder binder{ cmd, globalDescriptor };
-
     setOpaqueState(cmd);
     drawOpaque(binder);
+}
 
-    if (!guides) return;
-
+// Records the editor guides, then the transparent draws. Follows recordOpaqueDraws in the same rendering scope or a
+// later one; the guide pipeline sets viewport and scissor itself, and replaces the mesh bindings.
+template <class DrawTransparent>
+void recordGuidesAndTransparent(VkCommandBuffer cmd, SurfaceBinder& binder, VkDescriptorSet globalDescriptor,
+    const EditorGuides& guides, const glm::mat4& viewProjection, VkExtent2D extent, DrawTransparent&& drawTransparent)
+{
     // Guides use the opaque depth buffer, but do not occlude transparent models.
-    guides->draw(cmd, globalDescriptor, viewProjection, extent);
+    guides.draw(cmd, globalDescriptor, viewProjection, extent);
     binder.invalidatePipeline();
 
     setTransparentState(cmd);
@@ -843,26 +845,28 @@ void VulkanEngine::drawGeometry(VkCommandBuffer cmd)
         drawCalls++;
     };
 
-    recordMeshPasses(cmd, getCurrentFrame().globalDescriptor, &editorGuides, sceneData.viewproj, drawExtent,
-        [&](SurfaceBinder& binder) {
-            for (uint32_t objectId : opaqueIds) draw(binder, objectId);
-        },
+    const VkDescriptorSet globalDescriptor = getCurrentFrame().globalDescriptor;
+    SurfaceBinder binder{ cmd, globalDescriptor };
+    recordOpaqueDraws(cmd, binder, drawExtent, [&](SurfaceBinder& binder) {
+        for (uint32_t objectId : opaqueIds) draw(binder, objectId);
+    });
+    recordGuidesAndTransparent(cmd, binder, globalDescriptor, editorGuides, sceneData.viewproj, drawExtent,
         [&](SurfaceBinder& binder) {
             for (uint32_t objectId : transparentIds) draw(binder, objectId);
         });
     stats.apiDrawCalls = drawCalls;
 }
 
-// GPU path. The compute pass (recorded before vkCmdBeginRendering) already wrote the compacted opaque records, run
-// counters and an instanceCount 0/1 command per transparent object; see GpuCuller. Stats come from the shader's
-// counters instead of being counted here (recordGpuCulling).
+// GPU path, early pass. The early cull (recorded before vkCmdBeginRendering) already wrote the compacted opaque records
+// and run counters; see GpuCuller. Stats come from the shader's counters instead of being counted here
+// (recordGpuCulling).
 void VulkanEngine::drawGeometryGpuCulled(VkCommandBuffer cmd)
 {
     const uint32_t slot = getCurrentFrameSlot();
     uint32_t apiDrawCalls = 0;
-    recordMeshPasses(cmd, getCurrentFrame().globalDescriptor, nullptr, sceneData.viewproj, drawExtent,
-        [&](SurfaceBinder& binder) { apiDrawCalls += gpuCuller.drawOpaque(cmd, slot, gpuScene, binder, false); },
-        [](SurfaceBinder&) {});
+    SurfaceBinder binder{ cmd, getCurrentFrame().globalDescriptor };
+    recordOpaqueDraws(cmd, binder, drawExtent,
+        [&](SurfaceBinder& binder) { apiDrawCalls += gpuCuller.drawOpaque(cmd, slot, gpuScene, binder, false); });
     stats.apiDrawCalls = apiDrawCalls;
 }
 
@@ -871,8 +875,11 @@ void VulkanEngine::drawLateGeometryGpuCulled(VkCommandBuffer cmd)
 {
     const uint32_t slot = getCurrentFrameSlot();
     uint32_t apiDrawCalls = 0;
-    recordMeshPasses(cmd, getCurrentFrame().globalDescriptor, &editorGuides, sceneData.viewproj, drawExtent,
-        [&](SurfaceBinder& binder) { apiDrawCalls += gpuCuller.drawOpaque(cmd, slot, gpuScene, binder, true); },
+    const VkDescriptorSet globalDescriptor = getCurrentFrame().globalDescriptor;
+    SurfaceBinder binder{ cmd, globalDescriptor };
+    recordOpaqueDraws(cmd, binder, drawExtent,
+        [&](SurfaceBinder& binder) { apiDrawCalls += gpuCuller.drawOpaque(cmd, slot, gpuScene, binder, true); });
+    recordGuidesAndTransparent(cmd, binder, globalDescriptor, editorGuides, sceneData.viewproj, drawExtent,
         [&](SurfaceBinder& binder) { apiDrawCalls += gpuCuller.drawTransparent(cmd, slot, binder); });
     stats.apiDrawCalls += apiDrawCalls;
 }

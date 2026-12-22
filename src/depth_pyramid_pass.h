@@ -15,7 +15,6 @@ struct DepthPyramidBinding {
     VkImageView view { VK_NULL_HANDLE }; // all mips, in `layout`
     VkImageLayout layout { VK_IMAGE_LAYOUT_GENERAL };
     VkExtent2D viewport {};
-    VkExtent2D padded {};
     uint32_t mipCount { 0 };
 };
 

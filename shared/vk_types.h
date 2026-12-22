@@ -126,17 +126,8 @@ struct GPUMeshBuffers {
 // shaders/gpu_shared.h, which the Slang cull shader also includes. Their sizes are asserted here.
 static_assert(sizeof(GPUCullData) == 32, "GPUCullData must stay 32 bytes; see gpu_shared.h");
 static_assert(sizeof(GPUCullWorkItem) == 16, "four uints");
-static_assert(sizeof(GPUCullPushConstants) == 48, "four uints, two uint2, four uints");
-
-// Counters the culling shader accumulates with atomics, one set per frame slot.
-// The CPU reads them back after that slot's timeline wait, so stats lag the current frame.
-struct GPUCullStats {
-    uint32_t visibleSurfaces;
-    uint32_t visibleTriangles;
-    uint32_t lateSurfaces; // opaque surfaces only the late pass drew
-    uint32_t occludedSurfaces; // in the frustum, hidden by the depth pyramid
-};
-static_assert(sizeof(GPUCullStats) == 16, "must match the four uints of cullStats in frustum_cull_comp.slang");
+static_assert(sizeof(GPUCullPushConstants) == 32, "four uints, one uint2, two uints");
+static_assert(sizeof(GPUCullStats) == 16, "four uints");
 static_assert(sizeof(VkDrawIndexedIndirectCommand) == 20, "indirect record is five 32-bit fields; the shader assumes this");
 
 #define VK_CHECK(x)                                                     \

@@ -331,7 +331,7 @@ void drawStatsTimings(const StatsSnapshot& snapshot, bool gpuTimestampsSupported
         ImGui::Text("%s %.3f", GpuProfiler::passName(pass), snapshot.gpuPassMs[i]);
         if (pass == GpuPass::Geometry && snapshot.cullDispatchMs) {
             ImGui::Indent();
-            ImGui::Text("Cull dispatch %.3f", *snapshot.cullDispatchMs);
+            ImGui::Text("Early cull dispatch %.3f", *snapshot.cullDispatchMs);
             ImGui::Unindent();
         }
     }

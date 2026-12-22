@@ -1,7 +1,7 @@
 # Requires an existing Windows x64 MSVC CMake build tree (Release or RelWithDebInfo).
 [CmdletBinding()]
 param(
-    [string]$BuildDirectory = 'cmake-build-relwithdebinfo-visual-studio',
+    [string]$BuildDirectory = 'cmake-build-relwithdebinfo',
     [ValidateSet('Release', 'RelWithDebInfo')]
     [string]$Configuration = 'RelWithDebInfo',
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$')]

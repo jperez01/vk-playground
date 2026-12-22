@@ -12,7 +12,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$buildDirectory = Join-Path $root ('cmake-build-' + $Profile.ToLowerInvariant() + '-visual-studio')
+$buildDirectory = Join-Path $root ('cmake-build-' + $Profile.ToLowerInvariant())
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $output) {
     throw 'OutputDirectory must be a new directory; existing evidence is never overwritten.'

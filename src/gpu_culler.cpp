@@ -8,15 +8,6 @@
 
 #include <algorithm>
 
-namespace {
-
-void dispatchCull(VkCommandBuffer cmd, uint32_t items)
-{
-    vkCmdDispatch(cmd, (items + CULL_WORKGROUP_SIZE - 1) / CULL_WORKGROUP_SIZE, 1, 1);
-}
-
-} // namespace
-
 void GpuCuller::init(VkDevice device, VmaAllocator allocator, DescriptorAllocator& descriptorAllocator,
     const std::array<VkBuffer, FRAME_OVERLAP>& sceneUniforms)
 {
@@ -153,15 +144,10 @@ void GpuCuller::recordEarly(VkCommandBuffer cmd, uint32_t slot, const GpuScene& 
     push_.phase = CULL_PHASE_EARLY;
     push_.runCount = static_cast<uint32_t>(scene.opaqueRuns().size());
     push_.viewportExtent = { pyramid.viewport.width, pyramid.viewport.height };
-    push_.paddedExtent = { pyramid.padded.width, pyramid.padded.height };
     push_.mipCount = pyramid.mipCount;
 
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout_, 0, 1, &frame.set, 0, nullptr);
-    vkCmdPushConstants(cmd, pipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push_), &push_);
-
     profiler.begin(cmd, slot, GpuPass::CullDispatch);
-    dispatchCull(cmd, opaqueCount);
+    dispatch(cmd, frame, opaqueCount);
     profiler.end(cmd, slot, GpuPass::CullDispatch);
 
     // Early commands and counts -> the early indirect draws.
@@ -169,7 +155,15 @@ void GpuCuller::recordEarly(VkCommandBuffer cmd, uint32_t slot, const GpuScene& 
         VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
 }
 
-void GpuCuller::recordLate(VkCommandBuffer cmd, uint32_t slot, const GpuScene& scene)
+void GpuCuller::dispatch(VkCommandBuffer cmd, const Frame& frame, uint32_t items) const
+{
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout_, 0, 1, &frame.set, 0, nullptr);
+    vkCmdPushConstants(cmd, pipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push_), &push_);
+    vkCmdDispatch(cmd, (items + CULL_WORKGROUP_SIZE - 1) / CULL_WORKGROUP_SIZE, 1, 1);
+}
+
+void GpuCuller::recordLate(VkCommandBuffer cmd, uint32_t slot)
 {
     Frame& frame = frames_[slot];
     // Early cull counters and the pyramid writes -> the late phase's reads and atomics.
@@ -178,11 +172,8 @@ void GpuCuller::recordLate(VkCommandBuffer cmd, uint32_t slot, const GpuScene& s
         VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
 
     push_.phase = CULL_PHASE_LATE;
-    // The pyramid pass bound its own compute pipeline and descriptors in between.
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout_, 0, 1, &frame.set, 0, nullptr);
-    vkCmdPushConstants(cmd, pipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push_), &push_);
-    dispatchCull(cmd, scene.opaqueCount() + push_.transparentCount);
+    // Rebinds: the pyramid pass may have bound its own compute pipeline and descriptors in between.
+    dispatch(cmd, frame, push_.opaqueCount + push_.transparentCount);
 
     // Shader writes -> indirect command and count reads by the draws recorded afterwards, and -> the stats copy.
     vkutil::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,

@@ -21,10 +21,10 @@ struct DrawIndexedIndirectCommand {
     uint firstInstance;
 };
 
-// Cull descriptor set; binding numbers are CULL_BINDING_* in gpu_shared.h, written by writeCullDescriptor in vk_engine.cpp.
+// Cull descriptor set; binding numbers are CULL_BINDING_* in gpu_shared.h, written by GpuCuller.
 [[vk::binding(CULL_BINDING_CULL_DATA, 0)]] StructuredBuffer<GPUCullData> cullData;                       // per object id
 [[vk::binding(CULL_BINDING_OBJECTS, 0)]] StructuredBuffer<GPUObjectData> objects;                        // persistent object buffer, per object id
-[[vk::binding(CULL_BINDING_STATS, 0)]] RWStructuredBuffer<uint> cullStats;                              // [0] drawn surfaces, [1] drawn triangles, [2] late opaque, [3] occluded
+[[vk::binding(CULL_BINDING_STATS, 0)]] RWStructuredBuffer<GPUCullStats> cullStats;                      // one element
 [[vk::binding(CULL_BINDING_COMPACTED, 0)]] RWStructuredBuffer<DrawIndexedIndirectCommand> compactedCommands;
 [[vk::binding(CULL_BINDING_RUN_COUNTS, 0)]] RWStructuredBuffer<uint> runCounts;                         // visible records written per opaque run
 [[vk::binding(CULL_BINDING_SCENE, 0)]] ConstantBuffer<GPUSceneData> sceneData;
@@ -61,24 +61,22 @@ void computeWorldBounds(float3 localCenter, float3 localHalfExtents, float4x4 wo
 // False only when the pyramid proves the world-space box is hidden. Runs in the late phase with mipCount > 0.
 bool isBoxUnoccluded(float3 center, float3 halfExtents)
 {
-    float4 corners[8];
+    // NDC bounds of the box; boundsMax.z is its nearest depth (reversed Z).
+    float3 boundsMin = float3(1e30);
+    float3 boundsMax = float3(-1e30);
     for (uint i = 0; i < 8; i++) {
         float3 signs = float3(
                 (i & 1) != 0 ? 1.0 : -1.0,
                 (i & 2) != 0 ? 1.0 : -1.0,
                 (i & 4) != 0 ? 1.0 : -1.0);
 
-        corners[i] = mul(sceneData.viewproj, float4(center + signs * halfExtents, 1.0));
-        if (corners[i].w <= 0 || corners[i].z > corners[i].w) return true;
+        float4 clip = mul(sceneData.viewproj, float4(center + signs * halfExtents, 1.0));
+        // A box that crosses the near plane has no valid screen bounds.
+        if (clip.w <= 0 || clip.z > clip.w) return true;
 
-        corners[i] /= corners[i].w;
-    }
-
-    float4 boundsMin = corners[0];
-    float4 boundsMax = corners[0];
-    for (uint i = 0; i < 8; i++) {
-        boundsMin = min(boundsMin, corners[i]);
-        boundsMax = max(boundsMax, corners[i]);
+        float3 ndc = clip.xyz / clip.w;
+        boundsMin = min(boundsMin, ndc);
+        boundsMax = max(boundsMax, ndc);
     }
 
     // Clamp as floats: an off-screen corner gives a negative pixel, which a uint cannot hold.
@@ -97,16 +95,13 @@ bool isBoxUnoccluded(float3 center, float3 halfExtents)
     float farthest = min(
         min(depthPyramid.Load(int3(texel1.x, texel1.y, mip)), depthPyramid.Load(int3(texel2.x, texel1.y, mip))),
         min(depthPyramid.Load(int3(texel1.x, texel2.y, mip)), depthPyramid.Load(int3(texel2.x, texel2.y, mip))));
-    if (boundsMax.z < farthest) return false;
-
-    return true;
+    return boundsMax.z >= farthest;
 }
 
 void countDrawn(uint indexCount)
 {
-    uint previous;
-    InterlockedAdd(cullStats[0], 1u, previous);
-    InterlockedAdd(cullStats[1], indexCount / 3u, previous);
+    InterlockedAdd(cullStats[0].visibleSurfaces, 1u);
+    InterlockedAdd(cullStats[0].visibleTriangles, indexCount / 3u);
 }
 
 // Workgroup size CULL_WORKGROUP_SIZE (gpu_shared.h). The early phase dispatches over opaqueCount items, the late phase
@@ -139,7 +134,7 @@ void main(uint3 threadId : SV_DispatchThreadID)
     if (late && visible && params.mipCount > 0) {
         visible = isBoxUnoccluded(worldCenter, worldHalfExtents);
         if (!visible) {
-            InterlockedAdd(cullStats[3], 1);
+            InterlockedAdd(cullStats[0].occludedSurfaces, 1u);
         }
     }
 
@@ -162,10 +157,7 @@ void main(uint3 threadId : SV_DispatchThreadID)
             InterlockedAdd(runCounts[countBase + item.runIndex], 1u, outputIndex);
             compactedCommands[commandBase + item.runStart + outputIndex] = command;
             countDrawn(data.indexCount);
-            if (late) {
-                uint previous;
-                InterlockedAdd(cullStats[2], 1u, previous);
-            }
+            if (late) { InterlockedAdd(cullStats[0].lateSurfaces, 1u); }
         }
     } else {
         // Every transparent slot is written every frame, so a hidden surface never keeps a stale instanceCount = 1.

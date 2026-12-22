@@ -42,6 +42,7 @@
 #define CULL_BINDING_TRANSPARENT_CMDS 8
 #define CULL_BINDING_VISIBILITY       9
 #define CULL_BINDING_DEPTH_PYRAMID    10
+// GPUCullPushConstants::phase
 #define CULL_PHASE_EARLY              0
 #define CULL_PHASE_LATE               1
 // Global (mesh) descriptor set: binding of the per-object storage buffer.
@@ -84,11 +85,17 @@ struct GPUCullPushConstants {
     GPU_UINT phase;           // CULL_PHASE_*
     GPU_UINT runCount;        // opaque runs
     GPU_UINT2 viewportExtent; // valid geometry depth region the pyramid was built from
-    GPU_UINT2 paddedExtent;   // pyramid mip m has extent max(1, paddedExtent >> (m + 1))
     GPU_UINT mipCount;        // 0: no pyramid, skip the occlusion test
     GPU_UINT padding0;
-    GPU_UINT padding1;
-    GPU_UINT padding2;
+};
+
+// Counters the cull shader accumulates with atomics, one set per frame slot. The CPU reads them back after that slot's
+// timeline wait, so stats lag the current frame.
+struct GPUCullStats {
+    GPU_UINT visibleSurfaces;  // drawn by either phase
+    GPU_UINT visibleTriangles;
+    GPU_UINT lateSurfaces;     // opaque surfaces only the late phase drew
+    GPU_UINT occludedSurfaces; // in the frustum, hidden by the depth pyramid
 };
 
 #define TONEMAP_ACES                  0
@@ -213,6 +220,7 @@ struct GPUSceneData {
 #undef GPU_INT
 #undef GPU_INT3
 #undef GPU_UINT
+#undef GPU_UINT2
 #undef GPU_FLOAT3
 #undef GPU_FLOAT4
 #undef GPU_FLOAT4X4

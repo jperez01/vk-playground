@@ -102,7 +102,8 @@ public:
     // and GPUCullWorkItem per opaque object in draw order.
     VkBuffer cullDataBuffer() const { return cullDataBuffer_.buffer; }
     VkBuffer opaqueWorkBuffer() const { return opaqueWorkBuffer_.buffer; }
-    // One uint per object id: nonzero when the last late cull found it visible. GPU-only, zeroed by rebuild.
+    // One uint per object id: nonzero when the last late cull found it visible (recorded for opaque objects only).
+    // GPU-only, zeroed by rebuild.
     VkBuffer visibilityBuffer() const { return visibilityBuffer_.buffer; }
 
 private:

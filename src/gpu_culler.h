@@ -51,7 +51,7 @@ public:
         GpuProfiler& profiler);
     // Dispatches the late phase over every item, after the pyramid is built, and copies the counters to the
     // host-readable buffer. Needs recordEarly() in the same command buffer. Records outside vkCmdBeginRendering.
-    void recordLate(VkCommandBuffer cmd, uint32_t slot, const GpuScene& scene);
+    void recordLate(VkCommandBuffer cmd, uint32_t slot);
 
     // Indirect draws of one phase's opaque runs over their compacted ranges. Returns the vkCmdDraw* calls recorded.
     uint32_t drawOpaque(VkCommandBuffer cmd, uint32_t slot, const GpuScene& scene, SurfaceBinder& binder, bool late) const;
@@ -75,13 +75,13 @@ private:
         // Compacted records of the opaque runs (GPU-written, drawn with indirect count): one per opaque object for the
         // early phase, then the same again for the late phase.
         AllocatedBuffer compacted;
-        // Records written per opaque run, early runs then late runs. GPU-only; cleared before every early dispatch.
+        // Records written per opaque run, early runs then late runs. GPU-only; cleared once per frame.
         AllocatedBuffer runCounts;
         // Object ids of this frame's transparent objects, far to near. Host-written before submit; one uint per transparent object.
         AllocatedBuffer transparentWork;
         // One VkDrawIndexedIndirectCommand per transparent object, written by the cull shader (instanceCount 0/1).
         AllocatedBuffer transparentCommands;
-        // GPUCullStats written by the culling shader. GPU-only; cleared with vkCmdFillBuffer before every dispatch.
+        // GPUCullStats written by the culling shader. GPU-only; cleared with vkCmdFillBuffer once per frame.
         AllocatedBuffer stats;
         // Host-readable copy of `stats`, written by vkCmdCopyBuffer after the dispatch.
         AllocatedBuffer statsReadback;
@@ -90,6 +90,8 @@ private:
     };
 
     void writeDescriptor(const Frame& frame, const GpuScene& scene) const;
+    // Binds the cull pipeline, `frame`'s set and push_, then dispatches over `items` work items.
+    void dispatch(VkCommandBuffer cmd, const Frame& frame, uint32_t items) const;
 
     VkDevice device_ { VK_NULL_HANDLE };
     VmaAllocator allocator_ { VK_NULL_HANDLE };

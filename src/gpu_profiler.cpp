@@ -156,7 +156,7 @@ const char* GpuProfiler::passName(GpuPass pass)
     case GpuPass::Tonemap: return "Tonemap";
     case GpuPass::Blit: return "Blit to swapchain";
     case GpuPass::Ui: return "ImGui";
-    case GpuPass::CullDispatch: return "Cull dispatch";
+    case GpuPass::CullDispatch: return "Early cull dispatch";
     default: return "Unknown";
     }
 }

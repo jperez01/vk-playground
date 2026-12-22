@@ -198,6 +198,7 @@ public:
     // Cleared when the mode changes so a window never mixes modes.
     RollingStat geometryRecordWindow;
     CullMode geometryRecordMode { CullMode::Gpu };
+    std::chrono::steady_clock::duration geometryRecordElapsed {}; // this frame's CPU culling and draw recording so far
 
     // draw resources
     AllocatedImage drawImage;
@@ -319,7 +320,6 @@ private:
     // recordLateGeometryPass culls again and draws the rest, then hands the draw image to compute.
     void recordGeometryPass(VkCommandBuffer cmd);
     void recordLateGeometryPass(VkCommandBuffer cmd);
-    std::chrono::steady_clock::duration geometryRecordElapsed {}; // this frame's CPU culling and draw recording so far
     void recordTonemapPass(VkCommandBuffer cmd);
     void recordBlitPass(VkCommandBuffer cmd, uint32_t swapchainImageIndex);
     void recordUiPass(VkCommandBuffer cmd, uint32_t swapchainImageIndex);

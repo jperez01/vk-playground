@@ -121,7 +121,7 @@ DepthPyramidBinding DepthPyramidPass::binding(uint32_t slot, VkExtent2D drawExte
 {
     if (!enabled_) return {};
     const VkExtent2D padded{ paddedAxis(drawExtent.width), paddedAxis(drawExtent.height) };
-    return { .view = targets_[slot].image.imageView, .viewport = drawExtent, .padded = padded,
+    return { .view = targets_[slot].image.imageView, .viewport = drawExtent,
         .mipCount = pyramidMipCount(padded) };
 }
 
