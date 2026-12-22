@@ -2,10 +2,20 @@
 
 #include "gpu_profiler.h"
 #include "vk_images.h"
+#include <vk_initializers.h>
 #include <vk_pipelines.h>
 #include <vk_resources.h>
 
 #include <algorithm>
+
+namespace {
+
+void dispatchCull(VkCommandBuffer cmd, uint32_t items)
+{
+    vkCmdDispatch(cmd, (items + CULL_WORKGROUP_SIZE - 1) / CULL_WORKGROUP_SIZE, 1, 1);
+}
+
+} // namespace
 
 void GpuCuller::init(VkDevice device, VmaAllocator allocator, DescriptorAllocator& descriptorAllocator,
     const std::array<VkBuffer, FRAME_OVERLAP>& sceneUniforms)
@@ -23,6 +33,8 @@ void GpuCuller::init(VkDevice device, VmaAllocator allocator, DescriptorAllocato
     builder.addBinding(CULL_BINDING_OPAQUE_WORK, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     builder.addBinding(CULL_BINDING_TRANSPARENT_WORK, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     builder.addBinding(CULL_BINDING_TRANSPARENT_CMDS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    builder.addBinding(CULL_BINDING_VISIBILITY, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    builder.addBinding(CULL_BINDING_DEPTH_PYRAMID, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
     descriptorLayout_ = builder.build(device, VK_SHADER_STAGE_COMPUTE_BIT);
 
     VkPushConstantRange pushRange{};
@@ -56,13 +68,13 @@ void GpuCuller::resizeSlot(uint32_t slot, const GpuScene& scene)
     const uint32_t opaqueCount = scene.opaqueCount();
     const uint32_t transparentTotal = static_cast<uint32_t>(scene.transparentIds().size());
     Frame& frame = frames_[slot];
-    // Compacted records: at most one per opaque object. GPU-only.
+    // Compacted records: at most one per opaque object and phase. GPU-only.
     frame.compacted = vkutil::createBuffer(allocator_,
-        sizeof(VkDrawIndexedIndirectCommand) * std::max<uint32_t>(opaqueCount, 1),
+        sizeof(VkDrawIndexedIndirectCommand) * 2 * std::max<uint32_t>(opaqueCount, 1),
         VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     // GPU-only: cleared with vkCmdFillBuffer and incremented by shader atomics, never touched by the host.
     frame.runCounts = vkutil::createBuffer(allocator_,
-        sizeof(uint32_t) * std::max<size_t>(scene.opaqueRuns().size(), 1),
+        sizeof(uint32_t) * 2 * std::max<size_t>(scene.opaqueRuns().size(), 1),
         VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
     frame.transparentWork = vkutil::createBuffer(allocator_,
         sizeof(uint32_t) * std::max<uint32_t>(transparentTotal, 1),
@@ -73,7 +85,7 @@ void GpuCuller::resizeSlot(uint32_t slot, const GpuScene& scene)
     writeDescriptor(frame, scene);
 }
 
-// Writes all nine cull bindings of one slot.
+// Writes the scene-dependent cull bindings of one slot; recordEarly writes the pyramid.
 void GpuCuller::writeDescriptor(const Frame& frame, const GpuScene& scene) const
 {
     using vkutil::writeBuffer;
@@ -87,6 +99,7 @@ void GpuCuller::writeDescriptor(const Frame& frame, const GpuScene& scene) const
     writeBuffer(device_, frame.set, CULL_BINDING_OPAQUE_WORK, ssbo, scene.opaqueWorkBuffer());
     writeBuffer(device_, frame.set, CULL_BINDING_TRANSPARENT_WORK, ssbo, frame.transparentWork.buffer);
     writeBuffer(device_, frame.set, CULL_BINDING_TRANSPARENT_CMDS, ssbo, frame.transparentCommands.buffer);
+    writeBuffer(device_, frame.set, CULL_BINDING_VISIBILITY, ssbo, scene.visibilityBuffer());
 }
 
 void GpuCuller::prepare(uint32_t slot, const GpuScene& scene, glm::vec3 cameraPos)
@@ -108,9 +121,16 @@ void GpuCuller::prepare(uint32_t slot, const GpuScene& scene, glm::vec3 cameraPo
     }
 }
 
-void GpuCuller::record(VkCommandBuffer cmd, uint32_t slot, const GpuScene& scene, GpuProfiler& profiler)
+void GpuCuller::recordEarly(VkCommandBuffer cmd, uint32_t slot, const GpuScene& scene,
+    const DepthPyramidBinding& pyramid, GpuProfiler& profiler)
 {
     Frame& frame = frames_[slot];
+    // The slot is idle and its set is not yet bound in this command buffer. The image changes on resize.
+    const VkDescriptorImageInfo pyramidInfo{ .sampler = VK_NULL_HANDLE, .imageView = pyramid.view, .imageLayout = pyramid.layout };
+    VkWriteDescriptorSet pyramidWrite =
+        vkinit::imageDescriptorWrite(CULL_BINDING_DEPTH_PYRAMID, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &pyramidInfo);
+    pyramidWrite.dstSet = frame.set;
+    vkUpdateDescriptorSets(device_, 1, &pyramidWrite, 0, nullptr);
     const uint32_t opaqueCount = scene.opaqueCount();
     const uint32_t transparentItems = static_cast<uint32_t>(transparentSortKeys_.size());
     const uint32_t workItems = opaqueCount + transparentItems;
@@ -120,22 +140,49 @@ void GpuCuller::record(VkCommandBuffer cmd, uint32_t slot, const GpuScene& scene
     // buffers belong to submissions beginFrame already waited for.
     vkCmdFillBuffer(cmd, frame.stats.buffer, 0, sizeof(GPUCullStats), 0);
     if (!scene.opaqueRuns().empty()) {
-        vkCmdFillBuffer(cmd, frame.runCounts.buffer, 0, sizeof(uint32_t) * scene.opaqueRuns().size(), 0);
+        vkCmdFillBuffer(cmd, frame.runCounts.buffer, 0, VK_WHOLE_SIZE, 0);
     }
-    vkutil::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+    // The compute source covers the previous frame's late phase, which wrote the visibility read below.
+    vkutil::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_CLEAR_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+        VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
 
-    GPUCullPushConstants push{};
-    push.opaqueCount = opaqueCount;
-    push.transparentCount = transparentItems;
+    push_ = {};
+    push_.opaqueCount = opaqueCount;
+    push_.transparentCount = transparentItems;
+    push_.phase = CULL_PHASE_EARLY;
+    push_.runCount = static_cast<uint32_t>(scene.opaqueRuns().size());
+    push_.viewportExtent = { pyramid.viewport.width, pyramid.viewport.height };
+    push_.paddedExtent = { pyramid.padded.width, pyramid.padded.height };
+    push_.mipCount = pyramid.mipCount;
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout_, 0, 1, &frame.set, 0, nullptr);
-    vkCmdPushConstants(cmd, pipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+    vkCmdPushConstants(cmd, pipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push_), &push_);
 
     profiler.begin(cmd, slot, GpuPass::CullDispatch);
-    vkCmdDispatch(cmd, (workItems + CULL_WORKGROUP_SIZE - 1) / CULL_WORKGROUP_SIZE, 1, 1);
+    dispatchCull(cmd, opaqueCount);
     profiler.end(cmd, slot, GpuPass::CullDispatch);
+
+    // Early commands and counts -> the early indirect draws.
+    vkutil::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+        VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+}
+
+void GpuCuller::recordLate(VkCommandBuffer cmd, uint32_t slot, const GpuScene& scene)
+{
+    Frame& frame = frames_[slot];
+    // Early cull counters and the pyramid writes -> the late phase's reads and atomics.
+    vkutil::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+
+    push_.phase = CULL_PHASE_LATE;
+    // The pyramid pass bound its own compute pipeline and descriptors in between.
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout_, 0, 1, &frame.set, 0, nullptr);
+    vkCmdPushConstants(cmd, pipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push_), &push_);
+    dispatchCull(cmd, scene.opaqueCount() + push_.transparentCount);
 
     // Shader writes -> indirect command and count reads by the draws recorded afterwards, and -> the stats copy.
     vkutil::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
@@ -149,16 +196,19 @@ void GpuCuller::record(VkCommandBuffer cmd, uint32_t slot, const GpuScene& scene
         VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
 }
 
-uint32_t GpuCuller::drawOpaque(VkCommandBuffer cmd, uint32_t slot, const GpuScene& scene, SurfaceBinder& binder) const
+uint32_t GpuCuller::drawOpaque(VkCommandBuffer cmd, uint32_t slot, const GpuScene& scene, SurfaceBinder& binder,
+    bool late) const
 {
     const Frame& frame = frames_[slot];
     constexpr uint32_t commandStride = sizeof(VkDrawIndexedIndirectCommand);
     const auto& runs = scene.opaqueRuns();
+    const uint32_t commandBase = late ? scene.opaqueCount() : 0;
+    const uint32_t countBase = late ? static_cast<uint32_t>(runs.size()) : 0;
     for (uint32_t runIndex = 0; runIndex < runs.size(); runIndex++) {
         const GpuDrawRun& run = runs[runIndex];
         binder.bind(run.pipeline, run.indexBuffer);
-        vkCmdDrawIndexedIndirectCount(cmd, frame.compacted.buffer, commandStride * run.start,
-            frame.runCounts.buffer, sizeof(uint32_t) * runIndex, run.length, commandStride);
+        vkCmdDrawIndexedIndirectCount(cmd, frame.compacted.buffer, commandStride * (commandBase + run.start),
+            frame.runCounts.buffer, sizeof(uint32_t) * (countBase + runIndex), run.length, commandStride);
     }
     return static_cast<uint32_t>(runs.size());
 }
@@ -182,7 +232,8 @@ std::optional<GpuCullResult> GpuCuller::collect(uint32_t slot)
 
     VK_CHECK(vmaInvalidateAllocation(allocator_, frame.statsReadback.allocation, 0, sizeof(GPUCullStats)));
     const auto* gpuStats = static_cast<const GPUCullStats*>(frame.statsReadback.info.pMappedData);
-    const GpuCullResult result{ frame.pendingCandidates, gpuStats->visibleSurfaces, gpuStats->visibleTriangles };
+    const GpuCullResult result{ frame.pendingCandidates, gpuStats->visibleSurfaces, gpuStats->visibleTriangles,
+        gpuStats->lateSurfaces };
     frame.pendingCandidates = 0;
     return result;
 }

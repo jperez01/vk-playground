@@ -102,6 +102,8 @@ public:
     // and GPUCullWorkItem per opaque object in draw order.
     VkBuffer cullDataBuffer() const { return cullDataBuffer_.buffer; }
     VkBuffer opaqueWorkBuffer() const { return opaqueWorkBuffer_.buffer; }
+    // One uint per object id: nonzero when the last late cull found it visible. GPU-only, zeroed by rebuild.
+    VkBuffer visibilityBuffer() const { return visibilityBuffer_.buffer; }
 
 private:
     void collectObjects(const SceneMap& scenes);
@@ -124,6 +126,7 @@ private:
     AllocatedBuffer objectBuffer_;
     AllocatedBuffer cullDataBuffer_;
     AllocatedBuffer opaqueWorkBuffer_;
+    AllocatedBuffer visibilityBuffer_;
     // Host-visible source of each slot's dirty-object uploads into objectBuffer_; grows by doubling.
     std::array<AllocatedBuffer, FRAME_OVERLAP> staging_;
 };

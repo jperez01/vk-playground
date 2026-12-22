@@ -40,6 +40,10 @@
 #define CULL_BINDING_OPAQUE_WORK      6
 #define CULL_BINDING_TRANSPARENT_WORK 7
 #define CULL_BINDING_TRANSPARENT_CMDS 8
+#define CULL_BINDING_VISIBILITY       9
+#define CULL_BINDING_DEPTH_PYRAMID    10
+#define CULL_PHASE_EARLY              0
+#define CULL_PHASE_LATE               1
 // Global (mesh) descriptor set: binding of the per-object storage buffer.
 #define GLOBAL_BINDING_OBJECTS        2
 #define GLOBAL_BINDING_LIGHTS         3
@@ -73,11 +77,18 @@ struct GPUCullWorkItem {
 
 // Cull dispatch push constants. Frustum planes come from GPUSceneData.
 // Threads [0, opaqueCount) take opaque work items, the next transparentCount take transparent work entries.
+// The late phase writes its opaque records at opaqueCount onwards and its run counts at runCount onwards.
 struct GPUCullPushConstants {
     GPU_UINT opaqueCount;
     GPU_UINT transparentCount;
+    GPU_UINT phase;           // CULL_PHASE_*
+    GPU_UINT runCount;        // opaque runs
+    GPU_UINT2 viewportExtent; // valid geometry depth region the pyramid was built from
+    GPU_UINT2 paddedExtent;   // pyramid mip m has extent max(1, paddedExtent >> (m + 1))
+    GPU_UINT mipCount;        // 0: no pyramid, skip the occlusion test
     GPU_UINT padding0;
     GPU_UINT padding1;
+    GPU_UINT padding2;
 };
 
 #define TONEMAP_ACES                  0

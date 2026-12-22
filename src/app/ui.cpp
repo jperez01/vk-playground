@@ -360,6 +360,8 @@ void drawStats(VulkanEngine& engine)
             ImGui::Text("draws %i", counters.drawcallCount);
             ImGui::Text("draw API calls %u", counters.apiDrawCalls);
             ImGui::Text("culled surfaces %u / %u", counters.culledSurfaces, counters.candidateSurfaces);
+            if (snapshot->mode == CullMode::Gpu)
+                ImGui::Text("late-pass surfaces %u", counters.lateSurfaces);
         }
     }
     ImGui::End();

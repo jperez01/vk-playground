@@ -97,7 +97,8 @@ void DepthPyramidPass::resize(VkDevice device, VmaAllocator allocator, VkExtent2
     const uint32_t mipCount = pyramidMipCount(padded);
     for (Target& target : targets_) {
         target.mipCount = mipCount;
-        target.image = vkutil::createImageWithMips(device, allocator, mip0, pyramidFormat, VK_IMAGE_USAGE_STORAGE_BIT, mipCount);
+        target.image = vkutil::createImageWithMips(device, allocator, mip0, pyramidFormat,
+            VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, mipCount);
         for (uint32_t mip = 0; mip < mipCount; mip++) {
             VkImageViewCreateInfo viewInfo = vkinit::imageViewCreateInfo(pyramidFormat, target.image.image, VK_IMAGE_ASPECT_COLOR_BIT);
             viewInfo.subresourceRange.baseMipLevel = mip;
@@ -107,21 +108,33 @@ void DepthPyramidPass::resize(VkDevice device, VmaAllocator allocator, VkExtent2
     enabled_ = true;
 }
 
+void DepthPyramidPass::prepare(VkCommandBuffer cmd, uint32_t slot)
+{
+    if (!enabled_) return;
+    // Discard the old pyramid while ordering the previous use of this slot's pyramid before this frame's writes.
+    vkutil::transitionImage(cmd, targets_[slot].image.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT,
+        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_SHADER_READ_BIT);
+}
+
+DepthPyramidBinding DepthPyramidPass::binding(uint32_t slot, VkExtent2D drawExtent) const
+{
+    if (!enabled_) return {};
+    const VkExtent2D padded{ paddedAxis(drawExtent.width), paddedAxis(drawExtent.height) };
+    return { .view = targets_[slot].image.imageView, .viewport = drawExtent, .padded = padded,
+        .mipCount = pyramidMipCount(padded) };
+}
+
 void DepthPyramidPass::record(VkCommandBuffer cmd, uint32_t slot, const AllocatedImage& depth, VkExtent2D drawExtent)
 {
     if (!enabled_) return;
     const Target& target = targets_[slot];
 
-    // The depth image is sampled from compute from here on; the next frame's geometry pass discards it.
+    // The depth image is sampled from compute until the dispatches below finish.
     vkutil::transitionImage(cmd, depth.image, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
         VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
         VK_IMAGE_ASPECT_DEPTH_BIT);
-    // Discard the old pyramid while ordering the previous use of this slot's pyramid before the writes below.
-    vkutil::transitionImage(cmd, target.image.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
-        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT,
-        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_SHADER_READ_BIT);
-
     const VkExtent2D padded{ paddedAxis(drawExtent.width), paddedAxis(drawExtent.height) };
     GPUDepthPyramidPushConstants constants{};
     constants.viewportExtent = { drawExtent.width, drawExtent.height };
@@ -148,14 +161,20 @@ void DepthPyramidPass::record(VkCommandBuffer cmd, uint32_t slot, const Allocate
     vkCmdPushConstants(cmd, pipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(constants), &constants);
     vkCmdDispatch(cmd, groupCount(padded.width), groupCount(padded.height), 1);
 
-    if (constants.mipCount <= mipsPerPass) return;
+    if (constants.mipCount > mipsPerPass) {
+        // Pass 2 reads what pass 1 wrote.
+        vkutil::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
 
-    // Pass 2 reads what pass 1 wrote.
-    vkutil::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
-        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+        // Pass 2: mip 5 -> mips 6..11. Mip 5 is at most 64x64 (maxPaddedAxis), so one group covers it.
+        constants.baseMip = mipsPerPass;
+        vkCmdPushConstants(cmd, pipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(constants), &constants);
+        vkCmdDispatch(cmd, 1, 1, 1);
+    }
 
-    // Pass 2: mip 5 -> mips 6..11. Mip 5 is at most 64x64 (maxPaddedAxis), so one group covers it.
-    constants.baseMip = mipsPerPass;
-    vkCmdPushConstants(cmd, pipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(constants), &constants);
-    vkCmdDispatch(cmd, 1, 1, 1);
+    vkutil::transitionImage(cmd, depth.image, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_NONE,
+        VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+        VK_IMAGE_ASPECT_DEPTH_BIT);
 }

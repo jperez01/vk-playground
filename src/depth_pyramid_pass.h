@@ -10,6 +10,15 @@
 
 #include <array>
 
+// What a reader of the pyramid needs. A disabled pass gives a null view and mipCount 0.
+struct DepthPyramidBinding {
+    VkImageView view { VK_NULL_HANDLE }; // all mips, in `layout`
+    VkImageLayout layout { VK_IMAGE_LAYOUT_GENERAL };
+    VkExtent2D viewport {};
+    VkExtent2D padded {};
+    uint32_t mipCount { 0 };
+};
+
 class DepthPyramidPass {
 public:
     static constexpr uint32_t maxMips = 12;     // matches MaxPyramidMips in the shader
@@ -26,10 +35,15 @@ public:
     // queue. When the padded extent exceeds `maxPaddedAxis` the pass stays disabled.
     void resize(VkDevice device, VmaAllocator allocator, VkExtent2D extent);
 
+    // Discards the slot's old pyramid and moves it to GENERAL. Call once per frame, before any pass binds it.
+    void prepare(VkCommandBuffer cmd, uint32_t slot);
+
     // Builds the current slot's pyramid from `depth`, which must be in DEPTH_ATTACHMENT_OPTIMAL with the geometry pass's
-    // writes complete and hold `drawExtent` valid texels. Leaves the depth image in DEPTH_STENCIL_READ_ONLY_OPTIMAL and
-    // the pyramid in GENERAL; the pyramid's consumer adds its own compute-write to read barrier.
+    // writes complete and hold `drawExtent` valid texels. Returns the depth image to DEPTH_ATTACHMENT_OPTIMAL for later
+    // depth testing. The pyramid stays in GENERAL; its consumer adds its own compute-write to read barrier.
     void record(VkCommandBuffer cmd, uint32_t slot, const AllocatedImage& depth, VkExtent2D drawExtent);
+
+    DepthPyramidBinding binding(uint32_t slot, VkExtent2D drawExtent) const;
 
     bool enabled() const { return enabled_; }
 

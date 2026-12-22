@@ -303,6 +303,7 @@ void VulkanEngine::recordGeometryPass(VkCommandBuffer cmd)
 	const uint32_t slot = getCurrentFrameSlot();
 
 	gpuProfiler.begin(cmd, slot, GpuPass::Geometry);
+	depthPyramidPass.prepare(cmd, slot);
 
 	std::chrono::steady_clock::duration prepareElapsed{};
 	if (cullMode == CullMode::Gpu) {
@@ -339,28 +340,62 @@ void VulkanEngine::recordGeometryPass(VkCommandBuffer cmd)
 		drawGeometry(cmd);
 	}
 
-	auto end = std::chrono::steady_clock::now();
-	const std::chrono::duration<float, std::milli> totalMs = (end - start) + prepareElapsed;
+	geometryRecordElapsed = (std::chrono::steady_clock::now() - start) + prepareElapsed;
 
+	vkCmdEndRendering(cmd);
+	gpuProfiler.end(cmd, slot, GpuPass::Geometry);
+}
+
+void VulkanEngine::recordLateGeometryPass(VkCommandBuffer cmd)
+{
+	const uint32_t slot = getCurrentFrameSlot();
+	gpuProfiler.begin(cmd, slot, GpuPass::LateGeometry);
+
+	if (cullMode == CullMode::Gpu) {
+		const auto start = std::chrono::steady_clock::now();
+		if (!gpuScene.empty()) {
+			gpuCuller.recordLate(cmd, slot, gpuScene);
+		}
+		// The late draws load and extend the early pass's color and depth.
+		vkutil::memoryBarrier(cmd,
+			VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+			VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+			VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+			VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
+				| VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+
+		VkRenderingAttachmentInfo colorAttachment = vkinit::attachmentInfo(drawImage.imageView, nullptr, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+		VkRenderingAttachmentInfo depthAttachment = vkinit::depthAttachmentInfo(depthImage.imageView, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+		depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+		VkRenderingInfo renderInfo = vkinit::renderingInfo(drawExtent, &colorAttachment, &depthAttachment);
+
+		vkCmdBeginRendering(cmd, &renderInfo);
+		drawLateGeometryGpuCulled(cmd);
+		vkCmdEndRendering(cmd);
+		geometryRecordElapsed += std::chrono::steady_clock::now() - start;
+	}
+
+	const std::chrono::duration<float, std::milli> totalMs = geometryRecordElapsed;
 	geometryRecordWindow.push(totalMs.count());
 	stats.geometryRecordTime = totalMs.count();
 	stats.geometryRecordTimeAvg = geometryRecordWindow.mean();
 	stats.geometryRecordTimeMax = geometryRecordWindow.max();
 	stats.geometryRecordSamples = geometryRecordWindow.sampleCount();
 
-	vkCmdEndRendering(cmd);
-
 	// The bloom and tonemap passes read the finished draw image from compute.
 	vkutil::transitionImage(cmd, drawImage.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
 		VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
 		VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT);
-	gpuProfiler.end(cmd, slot, GpuPass::Geometry);
+	gpuProfiler.end(cmd, slot, GpuPass::LateGeometry);
 }
 
 // Builds the depth pyramid from the finished geometry depth (see DepthPyramidPass).
 void VulkanEngine::recordDepthPyramidPass(VkCommandBuffer cmd)
 {
-	depthPyramidPass.record(cmd, getCurrentFrameSlot(), depthImage, drawExtent);
+	const uint32_t slot = getCurrentFrameSlot();
+	gpuProfiler.begin(cmd, slot, GpuPass::DepthPyramid);
+	depthPyramidPass.record(cmd, slot, depthImage, drawExtent);
+	gpuProfiler.end(cmd, slot, GpuPass::DepthPyramid);
 }
 
 // Builds the bloom chain from the HDR draw image (see BloomPass).
@@ -550,6 +585,7 @@ void VulkanEngine::draw()
 	recordShadowPass(cmd);
 	recordGeometryPass(cmd);
 	recordDepthPyramidPass(cmd);
+	recordLateGeometryPass(cmd);
 	recordBloomPass(cmd);
 	recordTonemapPass(cmd);
 	recordBlitPass(cmd, swapchainImageIndex);
@@ -604,12 +640,20 @@ std::chrono::steady_clock::duration VulkanEngine::recordGpuCulling(VkCommandBuff
         stats.culledSurfaces = previous->candidates - previous->visibleSurfaces;
         stats.drawcallCount = static_cast<int>(previous->visibleSurfaces);
         stats.triangleCount = static_cast<int>(previous->visibleTriangles);
+        stats.lateSurfaces = previous->lateSurfaces;
     }
 
     gpuCuller.prepare(slot, gpuScene, glm::vec3(glm::inverse(sceneData.view)[3]));
     if (!gpuScene.empty()) {
-        gpuCuller.record(cmd, slot, gpuScene, gpuProfiler);
+        DepthPyramidBinding pyramid = depthPyramidPass.binding(slot, drawExtent);
+        if (pyramid.mipCount == 0) {
+            // The descriptor must still name a valid image; the shader never reads it without mips.
+            pyramid.view = whiteImage.imageView;
+            pyramid.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        }
+        gpuCuller.recordEarly(cmd, slot, gpuScene, pyramid, gpuProfiler);
     } else {
+        stats.lateSurfaces = 0;
         stats.candidateSurfaces = 0;
         stats.culledSurfaces = 0;
         stats.drawcallCount = 0;
@@ -639,10 +683,11 @@ void setTransparentState(VkCommandBuffer cmd) {
 }
 
 // Records the mesh passes in order: opaque state + opaque draws, editor guides, transparent state + transparent draws.
-// Viewport and scissor are dynamic state set once here; the guide pipeline sets the same values itself, so they hold
-// across it. Both callables receive the binder; guides replace the mesh bindings, so it is invalidated after them.
+// Null `guides` stops after the opaque draws. Viewport and scissor are dynamic state set once here; the guide pipeline
+// sets the same values itself, so they hold across it. Both callables receive the binder; guides replace the mesh
+// bindings, so it is invalidated after them.
 template <class DrawOpaque, class DrawTransparent>
-void recordMeshPasses(VkCommandBuffer cmd, VkDescriptorSet globalDescriptor, const EditorGuides& guides,
+void recordMeshPasses(VkCommandBuffer cmd, VkDescriptorSet globalDescriptor, const EditorGuides* guides,
     const glm::mat4& viewProjection, VkExtent2D extent, DrawOpaque&& drawOpaque, DrawTransparent&& drawTransparent)
 {
     const VkViewport viewport{ 0.f, 0.f, static_cast<float>(extent.width), static_cast<float>(extent.height), 0.f, 1.f };
@@ -655,8 +700,10 @@ void recordMeshPasses(VkCommandBuffer cmd, VkDescriptorSet globalDescriptor, con
     setOpaqueState(cmd);
     drawOpaque(binder);
 
+    if (!guides) return;
+
     // Guides use the opaque depth buffer, but do not occlude transparent models.
-    guides.draw(cmd, globalDescriptor, viewProjection, extent);
+    guides->draw(cmd, globalDescriptor, viewProjection, extent);
     binder.invalidatePipeline();
 
     setTransparentState(cmd);
@@ -793,7 +840,7 @@ void VulkanEngine::drawGeometry(VkCommandBuffer cmd)
         drawCalls++;
     };
 
-    recordMeshPasses(cmd, getCurrentFrame().globalDescriptor, editorGuides, sceneData.viewproj, drawExtent,
+    recordMeshPasses(cmd, getCurrentFrame().globalDescriptor, &editorGuides, sceneData.viewproj, drawExtent,
         [&](SurfaceBinder& binder) {
             for (uint32_t objectId : opaqueIds) draw(binder, objectId);
         },
@@ -810,10 +857,21 @@ void VulkanEngine::drawGeometryGpuCulled(VkCommandBuffer cmd)
 {
     const uint32_t slot = getCurrentFrameSlot();
     uint32_t apiDrawCalls = 0;
-    recordMeshPasses(cmd, getCurrentFrame().globalDescriptor, editorGuides, sceneData.viewproj, drawExtent,
-        [&](SurfaceBinder& binder) { apiDrawCalls += gpuCuller.drawOpaque(cmd, slot, gpuScene, binder); },
-        [&](SurfaceBinder& binder) { apiDrawCalls += gpuCuller.drawTransparent(cmd, slot, binder); });
+    recordMeshPasses(cmd, getCurrentFrame().globalDescriptor, nullptr, sceneData.viewproj, drawExtent,
+        [&](SurfaceBinder& binder) { apiDrawCalls += gpuCuller.drawOpaque(cmd, slot, gpuScene, binder, false); },
+        [](SurfaceBinder&) {});
     stats.apiDrawCalls = apiDrawCalls;
+}
+
+// Guides and transparent surfaces come after every opaque draw, so late opaque surfaces cannot paint over them.
+void VulkanEngine::drawLateGeometryGpuCulled(VkCommandBuffer cmd)
+{
+    const uint32_t slot = getCurrentFrameSlot();
+    uint32_t apiDrawCalls = 0;
+    recordMeshPasses(cmd, getCurrentFrame().globalDescriptor, &editorGuides, sceneData.viewproj, drawExtent,
+        [&](SurfaceBinder& binder) { apiDrawCalls += gpuCuller.drawOpaque(cmd, slot, gpuScene, binder, true); },
+        [&](SurfaceBinder& binder) { apiDrawCalls += gpuCuller.drawTransparent(cmd, slot, binder); });
+    stats.apiDrawCalls += apiDrawCalls;
 }
 
 void VulkanEngine::run(Camera& camera)
