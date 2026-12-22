@@ -3,7 +3,7 @@ Written: 2026-12-09 16:02:37 -05:00. Updated: 2026-12-21.
 
 ## Goal and next action
 
-Two-phase Hi-Z occlusion culling works with GPU culling on branch `feature/hiz-depth-pyramid` (not pushed).
+Two-phase Hi-Z occlusion culling works with GPU culling on branch `feature/hiz-depth-pyramid`, open as a pull request against `master`.
 
 Stats shows an occluded count, and **View -> Occlusion culling** toggles the test. Next action: merge the branch. Candidate follow-ups: measure GPU time with the test on and off, then shadow culling cost.
 
