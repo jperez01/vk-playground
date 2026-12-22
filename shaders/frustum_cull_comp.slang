@@ -1,4 +1,7 @@
-// GPU frustum culling: one thread per work item (opaque items first, then transparent ones).
+// GPU two-phase culling: one thread per work item (opaque items first, then transparent ones).
+// Early phase (before the depth pyramid): emits the opaque items that were visible last frame and are in the frustum.
+// Late phase (after it): tests every item, emits the visible opaque items the early phase did not, writes every
+// transparent command, and records visibility for the next frame.
 // Layouts come from gpu_shared.h (shared with C++); frustum planes come from the scene uniform buffer.
 //
 // Opaque items (opaqueWork, persistent, grouped into runs by pipeline + index buffer): a visible object bumps its run's
@@ -18,16 +21,18 @@ struct DrawIndexedIndirectCommand {
     uint firstInstance;
 };
 
-// Cull descriptor set; binding numbers are CULL_BINDING_* in gpu_shared.h, written by writeCullDescriptor in vk_engine.cpp.
+// Cull descriptor set; binding numbers are CULL_BINDING_* in gpu_shared.h, written by GpuCuller.
 [[vk::binding(CULL_BINDING_CULL_DATA, 0)]] StructuredBuffer<GPUCullData> cullData;                       // per object id
 [[vk::binding(CULL_BINDING_OBJECTS, 0)]] StructuredBuffer<GPUObjectData> objects;                        // persistent object buffer, per object id
-[[vk::binding(CULL_BINDING_STATS, 0)]] RWStructuredBuffer<uint> cullStats;                              // [0] visible surfaces, [1] visible triangles
+[[vk::binding(CULL_BINDING_STATS, 0)]] RWStructuredBuffer<GPUCullStats> cullStats;                      // one element
 [[vk::binding(CULL_BINDING_COMPACTED, 0)]] RWStructuredBuffer<DrawIndexedIndirectCommand> compactedCommands;
 [[vk::binding(CULL_BINDING_RUN_COUNTS, 0)]] RWStructuredBuffer<uint> runCounts;                         // visible records written per opaque run
 [[vk::binding(CULL_BINDING_SCENE, 0)]] ConstantBuffer<GPUSceneData> sceneData;
 [[vk::binding(CULL_BINDING_OPAQUE_WORK, 0)]] StructuredBuffer<GPUCullWorkItem> opaqueWork;
 [[vk::binding(CULL_BINDING_TRANSPARENT_WORK, 0)]] StructuredBuffer<uint> transparentWork;               // object ids, far to near
 [[vk::binding(CULL_BINDING_TRANSPARENT_CMDS, 0)]] RWStructuredBuffer<DrawIndexedIndirectCommand> transparentCommands;
+[[vk::binding(CULL_BINDING_VISIBILITY, 0)]] RWStructuredBuffer<uint> visibility;                        // per object id, kept across frames
+[[vk::binding(CULL_BINDING_DEPTH_PYRAMID, 0)]] Texture2D<float> depthPyramid;                           // reversed Z, farthest depth per texel
 [[vk::push_constant]] ConstantBuffer<GPUCullPushConstants> params;
 
 // Mirrors learning::isBoxPotentiallyVisible: reject only when one plane excludes the whole box.
@@ -53,14 +58,62 @@ void computeWorldBounds(float3 localCenter, float3 localHalfExtents, float4x4 wo
     worldHalfExtents = mul(abs((float3x3)worldTransform), localHalfExtents);
 }
 
-// Workgroup size CULL_WORKGROUP_SIZE (gpu_shared.h): dispatch ceil((opaqueCount + transparentCount) / CULL_WORKGROUP_SIZE) groups.
+// False only when the pyramid proves the world-space box is hidden. Runs in the late phase with mipCount > 0.
+bool isBoxUnoccluded(float3 center, float3 halfExtents)
+{
+    // NDC bounds of the box; boundsMax.z is its nearest depth (reversed Z).
+    float3 boundsMin = float3(1e30);
+    float3 boundsMax = float3(-1e30);
+    for (uint i = 0; i < 8; i++) {
+        float3 signs = float3(
+                (i & 1) != 0 ? 1.0 : -1.0,
+                (i & 2) != 0 ? 1.0 : -1.0,
+                (i & 4) != 0 ? 1.0 : -1.0);
+
+        float4 clip = mul(sceneData.viewproj, float4(center + signs * halfExtents, 1.0));
+        // A box that crosses the near plane has no valid screen bounds.
+        if (clip.w <= 0 || clip.z > clip.w) return true;
+
+        float3 ndc = clip.xyz / clip.w;
+        boundsMin = min(boundsMin, ndc);
+        boundsMax = max(boundsMax, ndc);
+    }
+
+    // Clamp as floats: an off-screen corner gives a negative pixel, which a uint cannot hold.
+    float2 lastPixel = float2(params.viewportExtent - 1);
+    uint2 pixelMin = uint2(clamp((boundsMin.xy * 0.5 + 0.5) * float2(params.viewportExtent), 0.0, lastPixel));
+    uint2 pixelMax = uint2(clamp((boundsMax.xy * 0.5 + 0.5) * float2(params.viewportExtent), 0.0, lastPixel));
+    uint2 rectSize = pixelMax - pixelMin;
+    uint size = max(max(rectSize.x, rectSize.y), 1u);
+
+    uint mip = uint(clamp(ceil(log2(float(size))) - 1, 0, params.mipCount - 1));
+
+    uint2 texel1 = pixelMin >> (mip + 1);
+    uint2 texel2 = pixelMax >> (mip + 1);
+
+    // The rectangle spans at most two texels per axis at this mip; a smaller span repeats reads, which min ignores.
+    float farthest = min(
+        min(depthPyramid.Load(int3(texel1.x, texel1.y, mip)), depthPyramid.Load(int3(texel2.x, texel1.y, mip))),
+        min(depthPyramid.Load(int3(texel1.x, texel2.y, mip)), depthPyramid.Load(int3(texel2.x, texel2.y, mip))));
+    return boundsMax.z >= farthest;
+}
+
+void countDrawn(uint indexCount)
+{
+    InterlockedAdd(cullStats[0].visibleSurfaces, 1u);
+    InterlockedAdd(cullStats[0].visibleTriangles, indexCount / 3u);
+}
+
+// Workgroup size CULL_WORKGROUP_SIZE (gpu_shared.h). The early phase dispatches over opaqueCount items, the late phase
+// over opaqueCount + transparentCount.
 [shader("compute")]
 [numthreads(CULL_WORKGROUP_SIZE, 1, 1)]
 void main(uint3 threadId : SV_DispatchThreadID)
 {
     uint t = threadId.x;
+    bool late = params.phase == CULL_PHASE_LATE;
     // The last group is usually partial; extra threads must not touch memory.
-    if (t >= params.opaqueCount + params.transparentCount) { return; }
+    if (t >= params.opaqueCount + (late ? params.transparentCount : 0u)) { return; }
 
     bool opaque = t < params.opaqueCount;
     uint id;
@@ -70,11 +123,20 @@ void main(uint3 threadId : SV_DispatchThreadID)
         id = transparentWork[t - params.opaqueCount];
     }
 
+    bool wasVisible = visibility[id] != 0;
+    if (!late && !wasVisible) { return; }
+
     GPUCullData data = cullData[id];
     float3 worldCenter;
     float3 worldHalfExtents;
     computeWorldBounds(data.localCenter, data.localExtents, objects[id].worldMatrix, worldCenter, worldHalfExtents);
     bool visible = isBoxPotentiallyVisible(worldCenter, worldHalfExtents);
+    if (late && visible && params.mipCount > 0) {
+        visible = isBoxUnoccluded(worldCenter, worldHalfExtents);
+        if (!visible) {
+            InterlockedAdd(cullStats[0].occludedSurfaces, 1u);
+        }
+    }
 
     DrawIndexedIndirectCommand command;
     command.indexCount = data.indexCount;
@@ -84,20 +146,22 @@ void main(uint3 threadId : SV_DispatchThreadID)
     command.firstInstance = id;
 
     if (opaque) {
-        // Run capacity equals run length, so the output index never leaves the run's range.
-        if (visible) {
+        if (late) { visibility[id] = visible ? 1u : 0u; }
+        // The early phase drew every visible item that was also visible last frame.
+        if (visible && !(late && wasVisible)) {
             GPUCullWorkItem item = opaqueWork[t];
+            uint commandBase = late ? params.opaqueCount : 0u;
+            uint countBase = late ? params.runCount : 0u;
             uint outputIndex;
-            InterlockedAdd(runCounts[item.runIndex], 1u, outputIndex);
-            compactedCommands[item.runStart + outputIndex] = command;
+            // Run capacity equals run length, so the output index never leaves the run's range.
+            InterlockedAdd(runCounts[countBase + item.runIndex], 1u, outputIndex);
+            compactedCommands[commandBase + item.runStart + outputIndex] = command;
+            countDrawn(data.indexCount);
+            if (late) { InterlockedAdd(cullStats[0].lateSurfaces, 1u); }
         }
     } else {
-        // Every transparent slot is written every dispatch, so a hidden surface never keeps a stale instanceCount = 1.
+        // Every transparent slot is written every frame, so a hidden surface never keeps a stale instanceCount = 1.
         transparentCommands[t - params.opaqueCount] = command;
-    }
-    if (visible) {
-        uint previous;
-        InterlockedAdd(cullStats[0], 1u, previous);
-        InterlockedAdd(cullStats[1], data.indexCount / 3u, previous);
+        if (visible) { countDrawn(data.indexCount); }
     }
 }

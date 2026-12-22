@@ -26,6 +26,7 @@
 #include "asset_streamer.h"
 #include "shadow_pass.h"
 #include "bloom_pass.h"
+#include "depth_pyramid_pass.h"
 #include <vk_deletion_queue.h>
 #include <vk_descriptors.h>
 #include <vk_pipelines.h>
@@ -119,6 +120,8 @@ struct EngineStats {
     uint32_t geometryRecordSamples { 0 };
     uint32_t candidateSurfaces { 0 };
     uint32_t culledSurfaces { 0 };
+    uint32_t lateSurfaces { 0 };      // GPU culling: opaque surfaces only the late pass drew
+    uint32_t occludedSurfaces { 0 };  // GPU culling: surfaces in the frustum hidden by the depth pyramid
     uint32_t enabledLights { 0 };     // enabled scene lights last frame, before the MAX_SCENE_LIGHTS cap
 };
 
@@ -190,10 +193,12 @@ public:
     MeshPipelines meshPipelines;
     EditorGuides editorGuides;
     CullMode cullMode { CullMode::Gpu };
+    bool occlusionCulling { true }; // GPU culling: test the late pass against the depth pyramid
     // Rolling window of total CPU geometry recording time (visibility work + draws) for the active culling mode.
     // Cleared when the mode changes so a window never mixes modes.
     RollingStat geometryRecordWindow;
     CullMode geometryRecordMode { CullMode::Gpu };
+    std::chrono::steady_clock::duration geometryRecordElapsed {}; // this frame's CPU culling and draw recording so far
 
     // draw resources
     AllocatedImage drawImage;
@@ -291,25 +296,30 @@ private:
     CpuDrawList cpuDrawList;
     ShadowPass shadowPass;
     BloomPass bloomPass;
+    DepthPyramidPass depthPyramidPass;
     UploadedLights uploadedLights;
 
     // Rebuilds the GpuScene and records its upload; frames in flight keep the old buffers and each slot rebinds on its turn.
     void rebuildGpuScene(VkCommandBuffer cmd);
     // Rebinds `slot`'s object and cull descriptors to the current GpuScene buffers if they are stale. The slot must be idle.
     void syncGpuSceneSlot(uint32_t slot);
-    // Collects last stats, prepares and records the cull dispatch for the current slot; returns the CPU time spent.
+    // Collects last stats, prepares and records the early cull for the current slot; returns the CPU time spent.
     std::chrono::steady_clock::duration recordGpuCulling(VkCommandBuffer cmd);
     // Host-writes this frame's scene uniforms and light buffer and records the dirty-object uploads. Must come after
     // updateScene and before any pass that reads them, and outside any rendering scope.
     void uploadSceneData(VkCommandBuffer cmd);
     void drawGeometryGpuCulled(VkCommandBuffer cmd);
+    void drawLateGeometryGpuCulled(VkCommandBuffer cmd);
 
     void updateScene(const glm::mat4& viewMatrix);
     // Builds this frame's uploaded light list, and from it the shadow caster and light count; call before updateShadowCascades.
     void gatherLights();
     bool beginFrame(uint32_t& swapchainImageIndex);
     VkCommandBuffer beginCommandBuffer();
+    // recordGeometryPass clears and draws (GPU culling: only what was visible last frame). After the depth pyramid,
+    // recordLateGeometryPass culls again and draws the rest, then hands the draw image to compute.
     void recordGeometryPass(VkCommandBuffer cmd);
+    void recordLateGeometryPass(VkCommandBuffer cmd);
     void recordTonemapPass(VkCommandBuffer cmd);
     void recordBlitPass(VkCommandBuffer cmd, uint32_t swapchainImageIndex);
     void recordUiPass(VkCommandBuffer cmd, uint32_t swapchainImageIndex);
@@ -333,6 +343,7 @@ private:
     void updateShadowCascades();
     void recordShadowPass(VkCommandBuffer cmd);
     void recordBloomPass(VkCommandBuffer cmd);
+    void recordDepthPyramidPass(VkCommandBuffer cmd);
 
     void initDescriptors();
 

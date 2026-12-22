@@ -49,7 +49,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/package-demo.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/package-demo.ps1 -BuildDirectory build -Version v0.1.0
 ```
 
-The default tree is `cmake-build-relwithdebinfo-visual-studio`. Outputs are under `out/packages/`: a versioned ZIP, `.zip.sha256`, and build/install logs in a printed `.work-*` directory. Without `-Version`, the archive label includes the Git commit and a dirty-tree suffix when applicable. Generated archives, build outputs and downloaded assets are not committed.
+The default tree is `cmake-build-relwithdebinfo`. Outputs are under `out/packages/`: a versioned ZIP, `.zip.sha256`, and build/install logs in a printed `.work-*` directory. Without `-Version`, the archive label includes the Git commit and a dirty-tree suffix when applicable. Generated archives, build outputs and downloaded assets are not committed.
 
 The procedure is repeatable, not a bit-for-bit reproducible-build guarantee: timestamps, local toolchain selection and uncommitted sources can change bytes. `build-info.txt` identifies the commit, dirty state, configuration and source/prepared scene checksums.
 

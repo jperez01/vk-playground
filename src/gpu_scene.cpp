@@ -142,8 +142,11 @@ void GpuScene::uploadPersistentBuffers(VkCommandBuffer cmd, std::span<const GPUC
     cullDataBuffer_ = vkutil::createBuffer(allocator_, sizeof(GPUCullData) * entries, deviceStorage);
     opaqueWorkBuffer_ = vkutil::createBuffer(allocator_,
         sizeof(GPUCullWorkItem) * std::max<size_t>(opaqueIds_.size(), 1), deviceStorage);
+    visibilityBuffer_ = vkutil::createBuffer(allocator_, sizeof(uint32_t) * entries, deviceStorage);
 
     if (objects_.empty()) return;
+    // Nothing is known to be visible yet, so the first frame draws everything in the late pass.
+    vkCmdFillBuffer(cmd, visibilityBuffer_.buffer, 0, VK_WHOLE_SIZE, 0);
 
     const size_t objectBytes = sizeof(GPUObjectData) * objects_.size();
     const size_t cullBytes = sizeof(GPUCullData) * objects_.size();
@@ -172,9 +175,9 @@ void GpuScene::uploadPersistentBuffers(VkCommandBuffer cmd, std::span<const GPUC
         const VkBufferCopy workCopy { objectBytes + cullBytes, 0, workBytes };
         vkCmdCopyBuffer(cmd, staging.buffer, opaqueWorkBuffer_.buffer, 1, &workCopy);
     }
-    vkutil::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+    vkutil::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
         VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-        VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
 }
 
 void GpuScene::markTransformsDirty(const Node& node)
@@ -250,5 +253,6 @@ void GpuScene::release()
     objectBuffer_ = {};
     cullDataBuffer_ = {};
     opaqueWorkBuffer_ = {};
+    visibilityBuffer_ = {};
     for (auto& staging : staging_) staging = {};
 }

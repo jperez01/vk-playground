@@ -1,0 +1,19 @@
+{
+  // Zed's defaults plus build output. This list replaces the default list, so keep the defaults.
+  "file_scan_exclusions": [
+    "**/.git",
+    "**/.svn",
+    "**/.hg",
+    "**/.jj",
+    "**/.sl",
+    "**/.repo",
+    "**/CVS",
+    "**/.DS_Store",
+    "**/Thumbs.db",
+    "**/.classpath",
+    "**/.settings",
+    "cmake-build-*",
+    "bin",
+    "spirv"
+  ]
+}

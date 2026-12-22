@@ -1,0 +1,50 @@
+[
+  {
+    "label": "cmake configure (Debug)",
+    "command": "& 'C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\Tools\\Launch-VsDevShell.ps1' -Arch arm64 -HostArch arm64 -SkipAutomaticLocation; cmake -S . -B cmake-build-debug -DCMAKE_BUILD_TYPE=Debug",
+    "reveal": "always",
+    "save": "all"
+  },
+  {
+    "label": "cmake build demo (Debug)",
+    "command": "& 'C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\Tools\\Launch-VsDevShell.ps1' -Arch arm64 -HostArch arm64 -SkipAutomaticLocation; cmake --build cmake-build-debug --target demo",
+    "reveal": "always",
+    "save": "all"
+  },
+  {
+    "label": "cmake configure (RelWithDebInfo)",
+    "command": "& 'C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\Tools\\Launch-VsDevShell.ps1' -Arch arm64 -HostArch arm64 -SkipAutomaticLocation; cmake -S . -B cmake-build-relwithdebinfo -DCMAKE_BUILD_TYPE=RelWithDebInfo",
+    "reveal": "always",
+    "save": "all"
+  },
+  {
+    "label": "cmake build demo (RelWithDebInfo)",
+    "command": "& 'C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\Tools\\Launch-VsDevShell.ps1' -Arch arm64 -HostArch arm64 -SkipAutomaticLocation; cmake --build cmake-build-relwithdebinfo --target demo",
+    "reveal": "always",
+    "save": "all"
+  },
+  {
+    "label": "run demo",
+    "command": ".\\demo.exe",
+    "cwd": "$ZED_WORKTREE_ROOT/bin",
+    "reveal": "always",
+    "allow_concurrent_runs": false
+  },
+  {
+    // Same relink rule as the Debug task below, for the RelWithDebInfo binary.
+    "label": "build + run demo (RelWithDebInfo)",
+    "command": "& 'C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\Tools\\Launch-VsDevShell.ps1' -Arch arm64 -HostArch arm64 -SkipAutomaticLocation; if (Test-Path bin\\demo.exe) { Remove-Item bin\\demo.exe -ErrorAction Stop }; cmake --build cmake-build-relwithdebinfo --target demo; if ($LASTEXITCODE -eq 0) { Set-Location bin; .\\demo.exe }",
+    "reveal": "always",
+    "save": "all",
+    "allow_concurrent_runs": false
+  },
+  {
+    // Debug and RelWithDebInfo share bin/demo.exe; deleting it forces the Debug relink and DLL copy.
+    // Remove-Item fails if demo.exe is still running, which stops the task before the build.
+    "label": "build + run demo (Debug)",
+    "command": "& 'C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\Tools\\Launch-VsDevShell.ps1' -Arch arm64 -HostArch arm64 -SkipAutomaticLocation; if (Test-Path bin\\demo.exe) { Remove-Item bin\\demo.exe -ErrorAction Stop }; cmake --build cmake-build-debug --target demo; if ($LASTEXITCODE -eq 0) { Set-Location bin; .\\demo.exe }",
+    "reveal": "always",
+    "save": "all",
+    "allow_concurrent_runs": false
+  }
+]

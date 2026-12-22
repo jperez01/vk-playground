@@ -22,6 +22,8 @@ add_executable (demo
   shadow_pass.cpp
   bloom_pass.h
   bloom_pass.cpp
+  depth_pyramid_pass.h
+  depth_pyramid_pass.cpp
   asset_streamer.cpp
   asset_streamer.h
   scene_import.h

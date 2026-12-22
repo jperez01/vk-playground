@@ -6,11 +6,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <glm/mat4x4.hpp>
+#include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 #define GPU_INT std::int32_t
 #define GPU_INT3 glm::ivec3
 #define GPU_UINT std::uint32_t
+#define GPU_UINT2 glm::uvec2
 #define GPU_FLOAT3 glm::vec3
 #define GPU_FLOAT4 glm::vec4
 #define GPU_FLOAT4X4 glm::mat4
@@ -20,6 +22,7 @@
 #define GPU_INT int
 #define GPU_INT3 int3
 #define GPU_UINT uint
+#define GPU_UINT2 uint2
 #define GPU_FLOAT3 float3
 #define GPU_FLOAT4 float4
 #define GPU_FLOAT4X4 float4x4
@@ -37,6 +40,11 @@
 #define CULL_BINDING_OPAQUE_WORK      6
 #define CULL_BINDING_TRANSPARENT_WORK 7
 #define CULL_BINDING_TRANSPARENT_CMDS 8
+#define CULL_BINDING_VISIBILITY       9
+#define CULL_BINDING_DEPTH_PYRAMID    10
+// GPUCullPushConstants::phase
+#define CULL_PHASE_EARLY              0
+#define CULL_PHASE_LATE               1
 // Global (mesh) descriptor set: binding of the per-object storage buffer.
 #define GLOBAL_BINDING_OBJECTS        2
 #define GLOBAL_BINDING_LIGHTS         3
@@ -70,11 +78,24 @@ struct GPUCullWorkItem {
 
 // Cull dispatch push constants. Frustum planes come from GPUSceneData.
 // Threads [0, opaqueCount) take opaque work items, the next transparentCount take transparent work entries.
+// The late phase writes its opaque records at opaqueCount onwards and its run counts at runCount onwards.
 struct GPUCullPushConstants {
     GPU_UINT opaqueCount;
     GPU_UINT transparentCount;
+    GPU_UINT phase;           // CULL_PHASE_*
+    GPU_UINT runCount;        // opaque runs
+    GPU_UINT2 viewportExtent; // valid geometry depth region the pyramid was built from
+    GPU_UINT mipCount;        // 0: no pyramid, skip the occlusion test
     GPU_UINT padding0;
-    GPU_UINT padding1;
+};
+
+// Counters the cull shader accumulates with atomics, one set per frame slot. The CPU reads them back after that slot's
+// timeline wait, so stats lag the current frame.
+struct GPUCullStats {
+    GPU_UINT visibleSurfaces;  // drawn by either phase
+    GPU_UINT visibleTriangles;
+    GPU_UINT lateSurfaces;     // opaque surfaces only the late phase drew
+    GPU_UINT occludedSurfaces; // in the frustum, hidden by the depth pyramid
 };
 
 #define TONEMAP_ACES                  0
@@ -107,6 +128,15 @@ struct GPUBloomPushConstants {
     GPU_UINT mode;            // BLOOM_MODE_*
     GPU_UINT padding0;
     GPU_UINT padding1;
+};
+
+// Depth pyramid push constants. Pass 1 (baseMip 0) reads the geometry depth; pass 2 (baseMip 6) reads mip 5 of the
+// pyramid. Both passes receive the extents of pass 1.
+struct GPUDepthPyramidPushConstants {
+    GPU_UINT2 viewportExtent; // valid geometry depth region
+    GPU_UINT2 paddedExtent;   // viewport rounded up to a power of two per axis
+    GPU_UINT mipCount;        // total mips in the pyramid
+    GPU_UINT baseMip;         // first mip this pass writes
 };
 
 #define SHADOW_CASCADE_COUNT          3
@@ -190,6 +220,7 @@ struct GPUSceneData {
 #undef GPU_INT
 #undef GPU_INT3
 #undef GPU_UINT
+#undef GPU_UINT2
 #undef GPU_FLOAT3
 #undef GPU_FLOAT4
 #undef GPU_FLOAT4X4
@@ -225,6 +256,7 @@ static_assert(offsetof(GPUGLTFMaterial, aoTexID) == 76);
 
 static_assert(sizeof(GPUTonemapPushConstants) == 32);
 static_assert(sizeof(GPUBloomPushConstants) == 32);
+static_assert(sizeof(GPUDepthPyramidPushConstants) == 24);
 
 static_assert(sizeof(GPUSceneData) == 624);
 static_assert(offsetof(GPUSceneData, view) == 0);

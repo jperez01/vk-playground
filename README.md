@@ -70,7 +70,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/package-demo.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/package-demo.ps1 -BuildDirectory build -Version v0.1.0
 ```
 
-Requires Windows PowerShell 5.1 or PowerShell 7, CMake and Git on PATH. The default build tree is `cmake-build-relwithdebinfo-visual-studio`; `-Configuration Release` is also supported when the tree matches. Debug packages are refused because Debug CRT files are not distributable. Use `-VcVarsAll <path>` if MSVC setup cannot be derived from the cached compiler.
+Requires Windows PowerShell 5.1 or PowerShell 7, CMake and Git on PATH. The default build tree is `cmake-build-relwithdebinfo`; `-Configuration Release` is also supported when the tree matches. Debug packages are refused because Debug CRT files are not distributable. Use `-VcVarsAll <path>` if MSVC setup cannot be derived from the cached compiler.
 
 The command fetches and verifies the licensed sample in the build tree's `demo-assets/`, adds its legacy placement parent node, configures `DEMO_SCENE_FILE`/source/checksum entries, forces the selected executable to relink, and installs only CMake's `Demo` component into a fresh staging directory. Geometry, textures and GLB binary chunks are unchanged. Subsequent builds in that tree keep staging the packaged sample, but the editor still starts empty. To stage the local reactor again, reconfigure with `-DDEMO_SCENE_FILE=<repo>/assets/structure.glb`.
 
@@ -102,7 +102,7 @@ Download and verify the exact candidate on supported GPU hardware before manuall
 
 ### omp code intelligence
 
-`.omp/lsp.json` resolves standalone `clangd` from `PATH` and uses the compilation database in `cmake-build-relwithdebinfo-visual-studio`, matching CLion's RelWithDebInfo profile. Install LLVM/clangd on each machine and generate that build directory with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` before using the LSP. If you use another build directory, update `--compile-commands-dir` accordingly.
+`.omp/lsp.json` resolves standalone `clangd` from `PATH` and uses the compilation database in `cmake-build-relwithdebinfo`, matching CLion's RelWithDebInfo profile. Install LLVM/clangd on each machine and generate that build directory with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` before using the LSP. If you use another build directory, update `--compile-commands-dir` accordingly.
 
 After changing the configuration, reload omp's native LSP with `action: "reload", file: "*"`. clangd runs independently of CLion; the separate CLion MCP connection requires the IDE to remain open.
 
@@ -206,8 +206,8 @@ The unmodified font and SIL Open Font License are in `resources/fonts/`, sourced
 Reload CMake in CLion, select the `rendering_exercises` executable, and run it. From an MSVC developer shell:
 
 ```sh
-cmake --build cmake-build-debug-visual-studio --target rendering_exercises
-ctest --test-dir cmake-build-debug-visual-studio -R "^rendering_exercises$" --output-on-failure
+cmake --build cmake-build-debug --target rendering_exercises
+ctest --test-dir cmake-build-debug -R "^rendering_exercises$" --output-on-failure
 ```
 
 The executable prints each check and returns nonzero if either group fails. It is written under the selected build tree's `exercises/` directory, excluded from normal builds, and not linked into `demo`. Running it needs no Vulkan runtime or model assets. C++20 and GLM are configured for IDE completion and diagnostics.

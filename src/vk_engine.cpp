@@ -166,6 +166,7 @@ void VulkanEngine::cleanup()
 	depthImage = {};
 	shadowPass.destroy(device);
 	bloomPass.destroy(device);
+	depthPyramidPass.destroy(device);
 	postProcessingImage = {};
 	whiteImage = {};
 	blackImage = {};
@@ -302,6 +303,7 @@ void VulkanEngine::recordGeometryPass(VkCommandBuffer cmd)
 	const uint32_t slot = getCurrentFrameSlot();
 
 	gpuProfiler.begin(cmd, slot, GpuPass::Geometry);
+	depthPyramidPass.prepare(cmd, slot);
 
 	std::chrono::steady_clock::duration prepareElapsed{};
 	if (cullMode == CullMode::Gpu) {
@@ -312,8 +314,8 @@ void VulkanEngine::recordGeometryPass(VkCommandBuffer cmd)
 		depthImage.image,
 		VK_IMAGE_LAYOUT_UNDEFINED,
 		VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-		VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-		VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+		VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+		VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
 		VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
 		VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
 		VK_IMAGE_ASPECT_DEPTH_BIT);
@@ -338,22 +340,65 @@ void VulkanEngine::recordGeometryPass(VkCommandBuffer cmd)
 		drawGeometry(cmd);
 	}
 
-	auto end = std::chrono::steady_clock::now();
-	const std::chrono::duration<float, std::milli> totalMs = (end - start) + prepareElapsed;
+	geometryRecordElapsed = (std::chrono::steady_clock::now() - start) + prepareElapsed;
 
+	vkCmdEndRendering(cmd);
+	gpuProfiler.end(cmd, slot, GpuPass::Geometry);
+}
+
+void VulkanEngine::recordLateGeometryPass(VkCommandBuffer cmd)
+{
+	const uint32_t slot = getCurrentFrameSlot();
+	gpuProfiler.begin(cmd, slot, GpuPass::LateGeometry);
+
+	if (cullMode == CullMode::Gpu) {
+		const auto start = std::chrono::steady_clock::now();
+		if (!gpuScene.empty()) {
+			gpuCuller.recordLate(cmd, slot);
+		}
+		// The late draws load and extend the early pass's color and depth.
+		vkutil::memoryBarrier(cmd,
+			VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+			VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+			VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+			VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
+				| VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+
+		VkRenderingAttachmentInfo colorAttachment = vkinit::attachmentInfo(drawImage.imageView, nullptr, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+		VkRenderingAttachmentInfo depthAttachment = vkinit::depthAttachmentInfo(depthImage.imageView, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+		depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+		VkRenderingInfo renderInfo = vkinit::renderingInfo(drawExtent, &colorAttachment, &depthAttachment);
+
+		vkCmdBeginRendering(cmd, &renderInfo);
+		drawLateGeometryGpuCulled(cmd);
+		vkCmdEndRendering(cmd);
+		geometryRecordElapsed += std::chrono::steady_clock::now() - start;
+	}
+
+	const std::chrono::duration<float, std::milli> totalMs = geometryRecordElapsed;
 	geometryRecordWindow.push(totalMs.count());
 	stats.geometryRecordTime = totalMs.count();
 	stats.geometryRecordTimeAvg = geometryRecordWindow.mean();
 	stats.geometryRecordTimeMax = geometryRecordWindow.max();
 	stats.geometryRecordSamples = geometryRecordWindow.sampleCount();
 
-	vkCmdEndRendering(cmd);
-
 	// The bloom and tonemap passes read the finished draw image from compute.
 	vkutil::transitionImage(cmd, drawImage.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
 		VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
 		VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT);
-	gpuProfiler.end(cmd, slot, GpuPass::Geometry);
+	gpuProfiler.end(cmd, slot, GpuPass::LateGeometry);
+}
+
+// Builds the depth pyramid from the early geometry depth, when the late cull will read it (see DepthPyramidPass).
+void VulkanEngine::recordDepthPyramidPass(VkCommandBuffer cmd)
+{
+	const uint32_t slot = getCurrentFrameSlot();
+	// The profiler needs both queries every frame, even when nothing is recorded between them.
+	gpuProfiler.begin(cmd, slot, GpuPass::DepthPyramid);
+	if (cullMode == CullMode::Gpu && occlusionCulling && !gpuScene.empty()) {
+		depthPyramidPass.record(cmd, slot, depthImage, drawExtent);
+	}
+	gpuProfiler.end(cmd, slot, GpuPass::DepthPyramid);
 }
 
 // Builds the bloom chain from the HDR draw image (see BloomPass).
@@ -542,6 +587,8 @@ void VulkanEngine::draw()
 	uploadSceneData(cmd);
 	recordShadowPass(cmd);
 	recordGeometryPass(cmd);
+	recordDepthPyramidPass(cmd);
+	recordLateGeometryPass(cmd);
 	recordBloomPass(cmd);
 	recordTonemapPass(cmd);
 	recordBlitPass(cmd, swapchainImageIndex);
@@ -596,12 +643,23 @@ std::chrono::steady_clock::duration VulkanEngine::recordGpuCulling(VkCommandBuff
         stats.culledSurfaces = previous->candidates - previous->visibleSurfaces;
         stats.drawcallCount = static_cast<int>(previous->visibleSurfaces);
         stats.triangleCount = static_cast<int>(previous->visibleTriangles);
+        stats.lateSurfaces = previous->lateSurfaces;
+        stats.occludedSurfaces = previous->occludedSurfaces;
     }
 
     gpuCuller.prepare(slot, gpuScene, glm::vec3(glm::inverse(sceneData.view)[3]));
     if (!gpuScene.empty()) {
-        gpuCuller.record(cmd, slot, gpuScene, gpuProfiler);
+        DepthPyramidBinding pyramid = depthPyramidPass.binding(slot, drawExtent);
+        if (pyramid.mipCount == 0) {
+            // The descriptor must still name a valid image; the shader never reads it without mips.
+            pyramid.view = whiteImage.imageView;
+            pyramid.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        }
+        if (!occlusionCulling) pyramid.mipCount = 0;
+        gpuCuller.recordEarly(cmd, slot, gpuScene, pyramid, gpuProfiler);
     } else {
+        stats.lateSurfaces = 0;
+        stats.occludedSurfaces = 0;
         stats.candidateSurfaces = 0;
         stats.culledSurfaces = 0;
         stats.drawcallCount = 0;
@@ -630,23 +688,25 @@ void setTransparentState(VkCommandBuffer cmd) {
     vkCmdSetDepthCompareOp(cmd, VK_COMPARE_OP_GREATER_OR_EQUAL);
 }
 
-// Records the mesh passes in order: opaque state + opaque draws, editor guides, transparent state + transparent draws.
-// Viewport and scissor are dynamic state set once here; the guide pipeline sets the same values itself, so they hold
-// across it. Both callables receive the binder; guides replace the mesh bindings, so it is invalidated after them.
-template <class DrawOpaque, class DrawTransparent>
-void recordMeshPasses(VkCommandBuffer cmd, VkDescriptorSet globalDescriptor, const EditorGuides& guides,
-    const glm::mat4& viewProjection, VkExtent2D extent, DrawOpaque&& drawOpaque, DrawTransparent&& drawTransparent)
+// Sets the dynamic viewport, scissor and opaque state, then records the opaque draws.
+template <class DrawOpaque>
+void recordOpaqueDraws(VkCommandBuffer cmd, SurfaceBinder& binder, VkExtent2D extent, DrawOpaque&& drawOpaque)
 {
     const VkViewport viewport{ 0.f, 0.f, static_cast<float>(extent.width), static_cast<float>(extent.height), 0.f, 1.f };
     const VkRect2D scissor{ { 0, 0 }, extent };
     vkCmdSetViewport(cmd, 0, 1, &viewport);
     vkCmdSetScissor(cmd, 0, 1, &scissor);
 
-    SurfaceBinder binder{ cmd, globalDescriptor };
-
     setOpaqueState(cmd);
     drawOpaque(binder);
+}
 
+// Records the editor guides, then the transparent draws. Follows recordOpaqueDraws in the same rendering scope or a
+// later one; the guide pipeline sets viewport and scissor itself, and replaces the mesh bindings.
+template <class DrawTransparent>
+void recordGuidesAndTransparent(VkCommandBuffer cmd, SurfaceBinder& binder, VkDescriptorSet globalDescriptor,
+    const EditorGuides& guides, const glm::mat4& viewProjection, VkExtent2D extent, DrawTransparent&& drawTransparent)
+{
     // Guides use the opaque depth buffer, but do not occlude transparent models.
     guides.draw(cmd, globalDescriptor, viewProjection, extent);
     binder.invalidatePipeline();
@@ -785,27 +845,43 @@ void VulkanEngine::drawGeometry(VkCommandBuffer cmd)
         drawCalls++;
     };
 
-    recordMeshPasses(cmd, getCurrentFrame().globalDescriptor, editorGuides, sceneData.viewproj, drawExtent,
-        [&](SurfaceBinder& binder) {
-            for (uint32_t objectId : opaqueIds) draw(binder, objectId);
-        },
+    const VkDescriptorSet globalDescriptor = getCurrentFrame().globalDescriptor;
+    SurfaceBinder binder{ cmd, globalDescriptor };
+    recordOpaqueDraws(cmd, binder, drawExtent, [&](SurfaceBinder& binder) {
+        for (uint32_t objectId : opaqueIds) draw(binder, objectId);
+    });
+    recordGuidesAndTransparent(cmd, binder, globalDescriptor, editorGuides, sceneData.viewproj, drawExtent,
         [&](SurfaceBinder& binder) {
             for (uint32_t objectId : transparentIds) draw(binder, objectId);
         });
     stats.apiDrawCalls = drawCalls;
 }
 
-// GPU path. The compute pass (recorded before vkCmdBeginRendering) already wrote the compacted opaque records, run
-// counters and an instanceCount 0/1 command per transparent object; see GpuCuller. Stats come from the shader's
-// counters instead of being counted here (recordGpuCulling).
+// GPU path, early pass. The early cull (recorded before vkCmdBeginRendering) already wrote the compacted opaque records
+// and run counters; see GpuCuller. Stats come from the shader's counters instead of being counted here
+// (recordGpuCulling).
 void VulkanEngine::drawGeometryGpuCulled(VkCommandBuffer cmd)
 {
     const uint32_t slot = getCurrentFrameSlot();
     uint32_t apiDrawCalls = 0;
-    recordMeshPasses(cmd, getCurrentFrame().globalDescriptor, editorGuides, sceneData.viewproj, drawExtent,
-        [&](SurfaceBinder& binder) { apiDrawCalls += gpuCuller.drawOpaque(cmd, slot, gpuScene, binder); },
-        [&](SurfaceBinder& binder) { apiDrawCalls += gpuCuller.drawTransparent(cmd, slot, binder); });
+    SurfaceBinder binder{ cmd, getCurrentFrame().globalDescriptor };
+    recordOpaqueDraws(cmd, binder, drawExtent,
+        [&](SurfaceBinder& binder) { apiDrawCalls += gpuCuller.drawOpaque(cmd, slot, gpuScene, binder, false); });
     stats.apiDrawCalls = apiDrawCalls;
+}
+
+// Guides and transparent surfaces come after every opaque draw, so late opaque surfaces cannot paint over them.
+void VulkanEngine::drawLateGeometryGpuCulled(VkCommandBuffer cmd)
+{
+    const uint32_t slot = getCurrentFrameSlot();
+    uint32_t apiDrawCalls = 0;
+    const VkDescriptorSet globalDescriptor = getCurrentFrame().globalDescriptor;
+    SurfaceBinder binder{ cmd, globalDescriptor };
+    recordOpaqueDraws(cmd, binder, drawExtent,
+        [&](SurfaceBinder& binder) { apiDrawCalls += gpuCuller.drawOpaque(cmd, slot, gpuScene, binder, true); });
+    recordGuidesAndTransparent(cmd, binder, globalDescriptor, editorGuides, sceneData.viewproj, drawExtent,
+        [&](SurfaceBinder& binder) { apiDrawCalls += gpuCuller.drawTransparent(cmd, slot, binder); });
+    stats.apiDrawCalls += apiDrawCalls;
 }
 
 void VulkanEngine::run(Camera& camera)
@@ -914,6 +990,8 @@ void VulkanEngine::initVulkan()
     requiredFeatures.drawIndirectFirstInstance = VK_TRUE;
     // One vkCmdDrawIndexedIndirect submits a run of records.
     requiredFeatures.multiDrawIndirect = VK_TRUE;
+    // The depth pyramid indexes its mip array with a push constant.
+    requiredFeatures.shaderStorageImageArrayDynamicIndexing = VK_TRUE;
     vkb::PhysicalDevice physicalDevice = selector.set_minimum_version(1, 3)
         .set_required_features(requiredFeatures)
         .set_required_features_13(features13)
@@ -981,11 +1059,12 @@ void VulkanEngine::createRenderTargets(VkExtent2D extent)
 		VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, false);
 
 	depthImage = vkutil::createImage(device, allocator, size, VK_FORMAT_D32_SFLOAT,
-		VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, false);
+		VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, false);
 
 	postProcessingImage = vkutil::createImage(device, allocator, size, VK_FORMAT_R16G16B16A16_SFLOAT,
 		VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, false);
 	bloomPass.resize(device, allocator, extent);
+	depthPyramidPass.resize(device, allocator, extent);
 }
 
 bool VulkanEngine::createSwapchain()
@@ -1258,6 +1337,7 @@ void VulkanEngine::initPipelines()
     // COMPUTE PIPELINES
     initPostProcessPipeline();
     bloomPass.init(device, vkCmdPushDescriptorSetKHR);
+    depthPyramidPass.init(device, vkCmdPushDescriptorSetKHR);
 
     meshPipelines.buildPipelines(this);
     editorGuides.init(device, gpuSceneDataDescriptorLayout, drawImage.imageFormat, depthImage.imageFormat);
@@ -1268,14 +1348,15 @@ void VulkanEngine::initDescriptors()
 {
     // Descriptor pool for every set below. Sets and their descriptors:
     //   global, per frame slot:        2 sets x (1 uniform buffer, MAX_GLOBAL_TEXTURES samplers, 2 storage buffers)
-    //   cull (GpuCuller), per slot:    2 sets x (8 storage buffers, 1 uniform buffer)
-    // = 4 sets, 4 uniform buffers, 20 storage buffers, 2 * MAX_GLOBAL_TEXTURES samplers.
+    //   cull (GpuCuller), per slot:    2 sets x (9 storage buffers, 1 uniform buffer, 1 sampled image)
+    // = 4 sets, 4 uniform buffers, 22 storage buffers, 2 sampled images, 2 * MAX_GLOBAL_TEXTURES samplers.
     // Ratios are descriptors per maxSets, rounded up from those totals (10 sets leave headroom).
     constexpr uint32_t maxSets = 10;
     std::vector<DescriptorAllocator::PoolSizeRatio> sizes = {
         { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1 },
         { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 },
         { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, float(FRAME_OVERLAP * MAX_GLOBAL_TEXTURES) / maxSets },
+        { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, float(FRAME_OVERLAP) / maxSets },
     };
 
     globalDescriptorAllocator.initPool(device, maxSets, sizes);

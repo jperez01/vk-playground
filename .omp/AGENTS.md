@@ -13,8 +13,8 @@ Windows C++20 / Vulkan 1.3 renderer using SDL2, Dear ImGui, Slang shaders, and C
 
 ## Build and run
 
-- Existing profiles: `cmake-build-debug-visual-studio` (Debug, validation enabled) and `cmake-build-relwithdebinfo-visual-studio` (optimized, validation disabled).
-- In an x64 Visual Studio developer shell, from the repository root: `cmake --build cmake-build-debug-visual-studio --target demo`. `build.bat` also initializes the local MSVC environment and builds Debug.
+- Existing profiles: `cmake-build-debug` (Debug, validation enabled) and `cmake-build-relwithdebinfo` (optimized, validation disabled).
+- In an x64 Visual Studio developer shell, from the repository root: `cmake --build cmake-build-debug --target demo`. `build.bat` also initializes the local MSVC environment and builds Debug.
 - Both profiles output to the same `bin/`; verify the binary's profile before running. Close your own renderer instance before rebuilding.
 - Launch `demo.exe` with `bin/` as the working directory. Startup is an empty editor workspace with a one-unit XZ grid and colored XYZ axes; no model assets are required. Keep `spirv/` and `fonts/` beside the executable. Dependencies are listed in `vcpkg.json`; import optional local models through **File → Load**.
 - **Runtime checks are opt-in.** Never launch `demo.exe`, run `scripts/renderer-smoke.ps1`, interact with the renderer window, or use the `renderer-check` skill unless the user explicitly asks for a runtime/Debug/validation check in that request. This overrides the generic "exercise the changed path" rule. Verify with the build only (`cmake --build ... --target demo`) and state that runtime, visual, and validation checks were not run. When asked, follow `.omp/skills/renderer-check/SKILL.md`: build success alone is not runtime or validation proof. No command-line frame limit or automatic exit is implemented; close the window normally to exercise cleanup.

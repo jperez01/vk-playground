@@ -82,8 +82,8 @@ The renderer still draws across the full window underneath opaque editor panes. 
 Run from an MSVC developer environment:
 
 ```powershell
-cmake --build cmake-build-debug-visual-studio --target rendering_exercises
-ctest --test-dir cmake-build-debug-visual-studio -R "^rendering_exercises$" --output-on-failure
+cmake --build cmake-build-debug --target rendering_exercises
+ctest --test-dir cmake-build-debug -R "^rendering_exercises$" --output-on-failure
 ```
 
 The runner is excluded from normal builds and its executable stays inside the selected build tree. There is no test `main()` or test-build macro in the reusable math library.
