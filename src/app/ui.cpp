@@ -361,7 +361,10 @@ void drawStats(VulkanEngine& engine)
             ImGui::Text("draw API calls %u", counters.apiDrawCalls);
             ImGui::Text("culled surfaces %u / %u", counters.culledSurfaces, counters.candidateSurfaces);
             if (snapshot->mode == CullMode::Gpu)
+            {
                 ImGui::Text("late-pass surfaces %u", counters.lateSurfaces);
+                ImGui::Text("occluded surfaces %u", counters.occludedSurfaces);
+            }
         }
     }
     ImGui::End();
@@ -612,6 +615,10 @@ void Editor::handleUi(VulkanEngine* engine, Camera& camera)
             if (ImGui::MenuItem("GPU frustum", nullptr, engine->cullMode == CullMode::Gpu)) engine->cullMode = CullMode::Gpu;
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("A compute shader decides visibility; opaque surfaces are compacted and drawn with indirect count.\nStats show the shader's counts of visible draws and triangles, read back two frames late.");
+            if (ImGui::MenuItem("Occlusion culling", nullptr, engine->occlusionCulling, engine->cullMode == CullMode::Gpu))
+                engine->occlusionCulling = !engine->occlusionCulling;
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("GPU culling only: also skip surfaces hidden behind the depth pyramid.");
             ImGui::Separator();
             if (ImGui::MenuItem("Reset Layout")) state.resetLayout = true;
             ImGui::EndMenu();

@@ -24,7 +24,7 @@ struct DrawIndexedIndirectCommand {
 // Cull descriptor set; binding numbers are CULL_BINDING_* in gpu_shared.h, written by writeCullDescriptor in vk_engine.cpp.
 [[vk::binding(CULL_BINDING_CULL_DATA, 0)]] StructuredBuffer<GPUCullData> cullData;                       // per object id
 [[vk::binding(CULL_BINDING_OBJECTS, 0)]] StructuredBuffer<GPUObjectData> objects;                        // persistent object buffer, per object id
-[[vk::binding(CULL_BINDING_STATS, 0)]] RWStructuredBuffer<uint> cullStats;                              // [0] drawn surfaces, [1] drawn triangles, [2] late opaque
+[[vk::binding(CULL_BINDING_STATS, 0)]] RWStructuredBuffer<uint> cullStats;                              // [0] drawn surfaces, [1] drawn triangles, [2] late opaque, [3] occluded
 [[vk::binding(CULL_BINDING_COMPACTED, 0)]] RWStructuredBuffer<DrawIndexedIndirectCommand> compactedCommands;
 [[vk::binding(CULL_BINDING_RUN_COUNTS, 0)]] RWStructuredBuffer<uint> runCounts;                         // visible records written per opaque run
 [[vk::binding(CULL_BINDING_SCENE, 0)]] ConstantBuffer<GPUSceneData> sceneData;
@@ -138,6 +138,9 @@ void main(uint3 threadId : SV_DispatchThreadID)
     bool visible = isBoxPotentiallyVisible(worldCenter, worldHalfExtents);
     if (late && visible && params.mipCount > 0) {
         visible = isBoxUnoccluded(worldCenter, worldHalfExtents);
+        if (!visible) {
+            InterlockedAdd(cullStats[3], 1);
+        }
     }
 
     DrawIndexedIndirectCommand command;

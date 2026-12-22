@@ -233,7 +233,7 @@ std::optional<GpuCullResult> GpuCuller::collect(uint32_t slot)
     VK_CHECK(vmaInvalidateAllocation(allocator_, frame.statsReadback.allocation, 0, sizeof(GPUCullStats)));
     const auto* gpuStats = static_cast<const GPUCullStats*>(frame.statsReadback.info.pMappedData);
     const GpuCullResult result{ frame.pendingCandidates, gpuStats->visibleSurfaces, gpuStats->visibleTriangles,
-        gpuStats->lateSurfaces };
+        gpuStats->lateSurfaces, gpuStats->occludedSurfaces };
     frame.pendingCandidates = 0;
     return result;
 }

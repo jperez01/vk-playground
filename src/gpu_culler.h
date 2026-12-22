@@ -25,6 +25,7 @@ struct GpuCullResult {
     uint32_t visibleSurfaces; // surfaces drawn by either phase
     uint32_t visibleTriangles;
     uint32_t lateSurfaces;    // opaque surfaces only the late phase drew
+    uint32_t occludedSurfaces; // surfaces in the frustum that the occlusion test rejected
 };
 
 class GpuCuller {

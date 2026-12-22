@@ -134,8 +134,9 @@ struct GPUCullStats {
     uint32_t visibleSurfaces;
     uint32_t visibleTriangles;
     uint32_t lateSurfaces; // opaque surfaces only the late pass drew
+    uint32_t occludedSurfaces; // in the frustum, hidden by the depth pyramid
 };
-static_assert(sizeof(GPUCullStats) == 12, "must match the three uints of cullStats in frustum_cull_comp.slang");
+static_assert(sizeof(GPUCullStats) == 16, "must match the four uints of cullStats in frustum_cull_comp.slang");
 static_assert(sizeof(VkDrawIndexedIndirectCommand) == 20, "indirect record is five 32-bit fields; the shader assumes this");
 
 #define VK_CHECK(x)                                                     \

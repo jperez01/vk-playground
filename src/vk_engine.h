@@ -121,6 +121,7 @@ struct EngineStats {
     uint32_t candidateSurfaces { 0 };
     uint32_t culledSurfaces { 0 };
     uint32_t lateSurfaces { 0 };      // GPU culling: opaque surfaces only the late pass drew
+    uint32_t occludedSurfaces { 0 };  // GPU culling: surfaces in the frustum hidden by the depth pyramid
     uint32_t enabledLights { 0 };     // enabled scene lights last frame, before the MAX_SCENE_LIGHTS cap
 };
 
@@ -192,6 +193,7 @@ public:
     MeshPipelines meshPipelines;
     EditorGuides editorGuides;
     CullMode cullMode { CullMode::Gpu };
+    bool occlusionCulling { true }; // GPU culling: test the late pass against the depth pyramid
     // Rolling window of total CPU geometry recording time (visibility work + draws) for the active culling mode.
     // Cleared when the mode changes so a window never mixes modes.
     RollingStat geometryRecordWindow;

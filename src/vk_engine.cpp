@@ -641,6 +641,7 @@ std::chrono::steady_clock::duration VulkanEngine::recordGpuCulling(VkCommandBuff
         stats.drawcallCount = static_cast<int>(previous->visibleSurfaces);
         stats.triangleCount = static_cast<int>(previous->visibleTriangles);
         stats.lateSurfaces = previous->lateSurfaces;
+        stats.occludedSurfaces = previous->occludedSurfaces;
     }
 
     gpuCuller.prepare(slot, gpuScene, glm::vec3(glm::inverse(sceneData.view)[3]));
@@ -651,9 +652,11 @@ std::chrono::steady_clock::duration VulkanEngine::recordGpuCulling(VkCommandBuff
             pyramid.view = whiteImage.imageView;
             pyramid.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         }
+        if (!occlusionCulling) pyramid.mipCount = 0;
         gpuCuller.recordEarly(cmd, slot, gpuScene, pyramid, gpuProfiler);
     } else {
         stats.lateSurfaces = 0;
+        stats.occludedSurfaces = 0;
         stats.candidateSurfaces = 0;
         stats.culledSurfaces = 0;
         stats.drawcallCount = 0;
@@ -1338,14 +1341,15 @@ void VulkanEngine::initDescriptors()
 {
     // Descriptor pool for every set below. Sets and their descriptors:
     //   global, per frame slot:        2 sets x (1 uniform buffer, MAX_GLOBAL_TEXTURES samplers, 2 storage buffers)
-    //   cull (GpuCuller), per slot:    2 sets x (8 storage buffers, 1 uniform buffer)
-    // = 4 sets, 4 uniform buffers, 20 storage buffers, 2 * MAX_GLOBAL_TEXTURES samplers.
+    //   cull (GpuCuller), per slot:    2 sets x (9 storage buffers, 1 uniform buffer, 1 sampled image)
+    // = 4 sets, 4 uniform buffers, 22 storage buffers, 2 sampled images, 2 * MAX_GLOBAL_TEXTURES samplers.
     // Ratios are descriptors per maxSets, rounded up from those totals (10 sets leave headroom).
     constexpr uint32_t maxSets = 10;
     std::vector<DescriptorAllocator::PoolSizeRatio> sizes = {
         { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1 },
         { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 },
         { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, float(FRAME_OVERLAP * MAX_GLOBAL_TEXTURES) / maxSets },
+        { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, float(FRAME_OVERLAP) / maxSets },
     };
 
     globalDescriptorAllocator.initPool(device, maxSets, sizes);
