@@ -31,7 +31,8 @@ struct DdsInfo {
 // Largest header: magic (4) + DDS_HEADER (124) + DDS_HEADER_DXT10 (20).
 constexpr size_t DDS_MAX_HEADER_SIZE = 148;
 // `header` holds the first min(fileSize, DDS_MAX_HEADER_SIZE) bytes of the file. Mip offsets are from the file start;
-// returns nothing for unsupported layouts or when the mip chain does not fit in fileSize.
+// returns nothing for unsupported layouts, impossible sizes or mip counts, or when the mip chain does not fit in
+// fileSize.
 std::optional<DdsInfo> parseDds(const unsigned char* header, size_t headerSize, size_t fileSize);
 
 // Color data is sampled as sRGB; BC4/BC5 have no sRGB variant and ignore `srgb`.

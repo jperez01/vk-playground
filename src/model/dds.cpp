@@ -1,6 +1,7 @@
 #include "dds.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -21,6 +22,7 @@ constexpr uint32_t DDSCAPS2_CUBEMAP = 0x200;
 constexpr uint32_t DDSCAPS2_VOLUME = 0x200000;
 constexpr uint32_t DDSD_DEPTH = 0x800000;
 constexpr uint32_t DX10_DIMENSION_TEXTURE2D = 3;
+constexpr uint32_t MAX_DIMENSION = 16384;  // Direct3D's limit for 2D textures
 
 // Offsets inside the 124-byte DDS_HEADER (after the 4-byte magic).
 constexpr size_t OFF_FLAGS = 4, OFF_HEIGHT = 8, OFF_WIDTH = 12, OFF_MIP_COUNT = 24;
@@ -108,7 +110,10 @@ std::optional<DdsInfo> parseDds(const unsigned char* bytes, size_t headerSize, s
     info.width = readU32(header + OFF_WIDTH);
     info.height = readU32(header + OFF_HEIGHT);
     if (info.width == 0 || info.height == 0) return std::nullopt;
+    if (info.width > MAX_DIMENSION || info.height > MAX_DIMENSION) return std::nullopt;
     const uint32_t mipCount = std::max(1u, readU32(header + OFF_MIP_COUNT));
+    const uint32_t fullChain = std::bit_width(std::max(info.width, info.height));  // levels down to 1x1
+    if (mipCount > fullChain) return std::nullopt;
 
     const size_t bytesPerBlock = blockBytes(info.format);
     uint32_t w = info.width, h = info.height;
