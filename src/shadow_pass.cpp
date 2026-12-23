@@ -12,20 +12,20 @@
 namespace {
 // The first cascade starts at shadow distance / this, so cascade resolution is not spent on the first centimeters.
 constexpr float firstCascadeDivisor = 400.f;
-}
+}  // namespace
 
-void ShadowPass::init(VkDevice device, VmaAllocator allocator, VkDescriptorSetLayout sceneLayout)
-{
+void ShadowPass::init(VkDevice device, VmaAllocator allocator, VkDescriptorSetLayout sceneLayout) {
     static_assert(SHADOW_CASCADE_COUNT == learning::kShadowCascadeCount);
     for (AllocatedImage& map : maps_) {
-        map = vkutil::createImage(device, allocator, VkExtent3D{ SHADOW_MAP_SIZE, SHADOW_MAP_SIZE, 1 }, VK_FORMAT_D32_SFLOAT,
-            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, false);
+        map = vkutil::createImage(device, allocator, VkExtent3D{SHADOW_MAP_SIZE, SHADOW_MAP_SIZE, 1},
+                                  VK_FORMAT_D32_SFLOAT,
+                                  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, false);
     }
 
     VkShaderModule vertexShader;
     VkShaderModule fragmentShader;
-    if (!vkutil::loadShaderModule("shadow.vert", device, &vertexShader)
-        || !vkutil::loadShaderModule("shadow.frag", device, &fragmentShader)) {
+    if (!vkutil::loadShaderModule("shadow.vert", device, &vertexShader) ||
+        !vkutil::loadShaderModule("shadow.frag", device, &fragmentShader)) {
         fmt::println("Error when building the shadow shader modules");
         abort();
     }
@@ -57,8 +57,7 @@ void ShadowPass::init(VkDevice device, VmaAllocator allocator, VkDescriptorSetLa
     vkDestroyShaderModule(device, vertexShader, nullptr);
 }
 
-void ShadowPass::destroy(VkDevice device)
-{
+void ShadowPass::destroy(VkDevice device) {
     for (AllocatedImage& map : maps_) map = {};
     vkDestroyPipeline(device, pipeline_, nullptr);
     vkDestroyPipelineLayout(device, pipelineLayout_, nullptr);
@@ -66,11 +65,10 @@ void ShadowPass::destroy(VkDevice device)
     pipelineLayout_ = VK_NULL_HANDLE;
 }
 
-void ShadowPass::update(const ShadowSettings& settings, const std::optional<ShadowCaster>& caster, const ShadowCamera& camera,
-    const GpuScene& scene, GPUSceneData& sceneData)
-{
-    active_ = settings.enabled && caster && !scene.empty() && glm::dot(caster->direction, caster->direction) > 1e-8f
-        && settings.distance > 1.f && camera.aspect > 0.f;
+void ShadowPass::update(const ShadowSettings& settings, const std::optional<ShadowCaster>& caster,
+                        const ShadowCamera& camera, const GpuScene& scene, GPUSceneData& sceneData) {
+    active_ = settings.enabled && caster && !scene.empty() && glm::dot(caster->direction, caster->direction) > 1e-8f &&
+              settings.distance > 1.f && camera.aspect > 0.f;
     sceneData.shadowLightIndex = caster ? caster->lightIndex : -1;
     sceneData.shadowEnabled = active_ ? 1 : 0;
     if (!active_) return;
@@ -110,28 +108,31 @@ void ShadowPass::update(const ShadowSettings& settings, const std::optional<Shad
     sceneData.shadowNormalBiasTexels = settings.normalBiasTexels;
 }
 
-void ShadowPass::record(VkCommandBuffer cmd, VkDescriptorSet globalDescriptor, const GpuScene& scene, CpuDrawList& drawList)
-{
-    const VkExtent2D extent{ SHADOW_MAP_SIZE, SHADOW_MAP_SIZE };
+void ShadowPass::record(VkCommandBuffer cmd, VkDescriptorSet globalDescriptor, const GpuScene& scene,
+                        CpuDrawList& drawList) {
+    const VkExtent2D extent{SHADOW_MAP_SIZE, SHADOW_MAP_SIZE};
     const auto& objects = scene.objects();
 
     for (int cascade = 0; cascade < SHADOW_CASCADE_COUNT; cascade++) {
         AllocatedImage& map = maps_[cascade];
-        vkutil::transitionImage(cmd, map.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+        vkutil::transitionImage(
+            cmd, map.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
             VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
             VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
             VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
 
-        VkRenderingAttachmentInfo depthAttachment = vkinit::depthAttachmentInfo(map.imageView, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
-        VkRenderingInfo renderInfo{ .sType = VK_STRUCTURE_TYPE_RENDERING_INFO };
-        renderInfo.renderArea = VkRect2D{ { 0, 0 }, extent };
+        VkRenderingAttachmentInfo depthAttachment =
+            vkinit::depthAttachmentInfo(map.imageView, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+        VkRenderingInfo renderInfo{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO};
+        renderInfo.renderArea = VkRect2D{{0, 0}, extent};
         renderInfo.layerCount = 1;
         renderInfo.pDepthAttachment = &depthAttachment;
         vkCmdBeginRendering(cmd, &renderInfo);
 
         if (active_) {
-            const VkViewport viewport{ 0.f, 0.f, static_cast<float>(SHADOW_MAP_SIZE), static_cast<float>(SHADOW_MAP_SIZE), 0.f, 1.f };
-            const VkRect2D scissor{ { 0, 0 }, extent };
+            const VkViewport viewport{
+                0.f, 0.f, static_cast<float>(SHADOW_MAP_SIZE), static_cast<float>(SHADOW_MAP_SIZE), 0.f, 1.f};
+            const VkRect2D scissor{{0, 0}, extent};
             vkCmdSetViewport(cmd, 0, 1, &viewport);
             vkCmdSetScissor(cmd, 0, 1, &scissor);
             // No culling: open, single-sided geometry must still block light.
@@ -142,11 +143,14 @@ void ShadowPass::record(VkCommandBuffer cmd, VkDescriptorSet globalDescriptor, c
             vkCmdSetDepthCompareOp(cmd, VK_COMPARE_OP_GREATER_OR_EQUAL);
 
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &globalDescriptor, 0, nullptr);
-            vkCmdPushConstants(cmd, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(GPUShadowPushConstants), &viewProj_[cascade]);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &globalDescriptor, 0,
+                                    nullptr);
+            vkCmdPushConstants(cmd, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(GPUShadowPushConstants),
+                               &viewProj_[cascade]);
 
             // Opaque casters inside the cascade's box, culled on the CPU in every cull mode.
-            const auto casterIds = drawList.prepareOpaqueCasters(scene, learning::extractFrustumPlanes(viewProj_[cascade]));
+            const auto casterIds =
+                drawList.prepareOpaqueCasters(scene, learning::extractFrustumPlanes(viewProj_[cascade]));
             VkBuffer lastIndexBuffer = VK_NULL_HANDLE;
             for (uint32_t objectId : casterIds) {
                 const GpuSceneObject& object = objects[objectId];
@@ -159,9 +163,10 @@ void ShadowPass::record(VkCommandBuffer cmd, VkDescriptorSet globalDescriptor, c
         }
 
         vkCmdEndRendering(cmd);
-        vkutil::transitionImage(cmd, map.image, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        vkutil::transitionImage(
+            cmd, map.image, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
+            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+            VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
     }
 }

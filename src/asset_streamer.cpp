@@ -24,36 +24,30 @@ constexpr size_t kUploadBytesPerFrame = size_t(32) << 20;
 // Cap on live staging memory; a single item larger than this is allowed when nothing else is live.
 constexpr size_t kStagingBudgetBytes = size_t(512) << 20;
 
-bool hasDdsExtension(const std::string& path)
-{
+bool hasDdsExtension(const std::string& path) {
     const std::string ext = std::filesystem::path(path).extension().string();
-    return ext.size() == 4 && std::tolower((unsigned char)ext[1]) == 'd' && std::tolower((unsigned char)ext[2]) == 'd'
-        && std::tolower((unsigned char)ext[3]) == 's';
+    return ext.size() == 4 && std::tolower((unsigned char)ext[1]) == 'd' &&
+           std::tolower((unsigned char)ext[2]) == 'd' && std::tolower((unsigned char)ext[3]) == 's';
 }
 
-VkBufferImageCopy mipRegion(size_t bufferOffset, uint32_t level, uint32_t width, uint32_t height)
-{
-    VkBufferImageCopy region {};
+VkBufferImageCopy mipRegion(size_t bufferOffset, uint32_t level, uint32_t width, uint32_t height) {
+    VkBufferImageCopy region{};
     region.bufferOffset = bufferOffset;
     region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     region.imageSubresource.mipLevel = level;
     region.imageSubresource.baseArrayLayer = 0;
     region.imageSubresource.layerCount = 1;
-    region.imageExtent = { width, height, 1 };
+    region.imageExtent = {width, height, 1};
     return region;
 }
 
-} // namespace
+}  // namespace
 
 AssetStreamer::AssetStreamer() = default;
 
-AssetStreamer::~AssetStreamer()
-{
-    shutdown();
-}
+AssetStreamer::~AssetStreamer() { shutdown(); }
 
-void AssetStreamer::init(VulkanEngine* owner)
-{
+void AssetStreamer::init(VulkanEngine* owner) {
     engine = owner;
     unsigned int hardware = std::thread::hardware_concurrency();
     if (hardware == 0) hardware = 4;
@@ -61,8 +55,7 @@ void AssetStreamer::init(VulkanEngine* owner)
     executor = std::make_unique<tf::Executor>(workers);
 }
 
-void AssetStreamer::shutdown()
-{
+void AssetStreamer::shutdown() {
     if (!executor) return;
 
     {
@@ -84,8 +77,7 @@ void AssetStreamer::shutdown()
     jobs.clear();
 }
 
-bool AssetStreamer::requestLoad(const std::string& key)
-{
+bool AssetStreamer::requestLoad(const std::string& key) {
     if (isLoading(key)) {
         fmt::println("Already loading {}", key);
         return false;
@@ -102,33 +94,30 @@ bool AssetStreamer::requestLoad(const std::string& key)
     return true;
 }
 
-bool AssetStreamer::isLoading(const std::string& key) const
-{
+bool AssetStreamer::isLoading(const std::string& key) const {
     return std::any_of(jobs.begin(), jobs.end(), [&](const auto& entry) { return entry.second->key == key; });
 }
 
-std::vector<AssetLoadStatus> AssetStreamer::status() const
-{
+std::vector<AssetLoadStatus> AssetStreamer::status() const {
     std::vector<AssetLoadStatus> out;
     out.reserve(jobs.size());
     for (const auto& [id, job] : jobs) {
-        out.push_back({ std::filesystem::path(job->key).filename().string(), job->importing, job->texturesDone,
-            job->texturesTotal });
+        out.push_back({std::filesystem::path(job->key).filename().string(), job->importing, job->texturesDone,
+                       job->texturesTotal});
     }
     return out;
 }
 
-bool AssetStreamer::acquireStaging(size_t bytes)
-{
+bool AssetStreamer::acquireStaging(size_t bytes) {
     std::unique_lock lock(stagingMutex);
-    stagingCv.wait(lock, [&] { return stopping.load() || liveStaging == 0 || liveStaging + bytes <= kStagingBudgetBytes; });
+    stagingCv.wait(lock,
+                   [&] { return stopping.load() || liveStaging == 0 || liveStaging + bytes <= kStagingBudgetBytes; });
     if (stopping) return false;
     liveStaging += bytes;
     return true;
 }
 
-void AssetStreamer::releaseStaging(size_t bytes)
-{
+void AssetStreamer::releaseStaging(size_t bytes) {
     {
         std::lock_guard lock(stagingMutex);
         liveStaging -= bytes;
@@ -140,8 +129,7 @@ void AssetStreamer::releaseStaging(size_t bytes)
 // Workers
 // ---------------------------------------------------------------------------------------------------------------------
 
-void AssetStreamer::runImport(uint64_t jobId, const std::string& key)
-{
+void AssetStreamer::runImport(uint64_t jobId, const std::string& key) {
     if (stopping) return;
 
     ParseResult result;
@@ -155,16 +143,18 @@ void AssetStreamer::runImport(uint64_t jobId, const std::string& key)
         if (!acquireStaging(vertexBytes + indexBytes)) return;
 
         VmaAllocator allocator = engine->allocator;
-        result.buffers.vertexBuffer = vkutil::createBuffer(allocator, vertexBytes,
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);
-        VkBufferDeviceAddressInfo addressInfo { .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,
-            .buffer = result.buffers.vertexBuffer.buffer };
+        result.buffers.vertexBuffer =
+            vkutil::createBuffer(allocator, vertexBytes,
+                                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                                     VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);
+        VkBufferDeviceAddressInfo addressInfo{.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,
+                                              .buffer = result.buffers.vertexBuffer.buffer};
         result.buffers.vertexBufferAddress = vkGetBufferDeviceAddress(engine->device, &addressInfo);
-        result.buffers.indexBuffer = vkutil::createBuffer(allocator, indexBytes,
-            VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+        result.buffers.indexBuffer = vkutil::createBuffer(
+            allocator, indexBytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
 
         result.staging = vkutil::createBuffer(allocator, vertexBytes + indexBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-            vkutil::HOST_WRITE_MAPPED);
+                                              vkutil::HOST_WRITE_MAPPED);
         auto* mapped = static_cast<char*>(result.staging.info.pMappedData);
         memcpy(mapped, import.vertices.data(), vertexBytes);
         memcpy(mapped + vertexBytes, import.indices.data(), indexBytes);
@@ -182,8 +172,7 @@ void AssetStreamer::runImport(uint64_t jobId, const std::string& key)
     parseResults.push_back(std::move(result));
 }
 
-void AssetStreamer::runTexture(uint64_t jobId, uint32_t index, const TextureRequest& request)
-{
+void AssetStreamer::runTexture(uint64_t jobId, uint32_t index, const TextureRequest& request) {
     if (stopping) return;
 
     TextureResult result;
@@ -206,8 +195,7 @@ void AssetStreamer::runTexture(uint64_t jobId, uint32_t index, const TextureRequ
     textureResults.push_back(std::move(result));
 }
 
-AssetStreamer::DecodeStatus AssetStreamer::decodeTexture(const TextureRequest& request, TextureResult& result)
-{
+AssetStreamer::DecodeStatus AssetStreamer::decodeTexture(const TextureRequest& request, TextureResult& result) {
     VulkanEngine* e = engine;
 
     if (!request.filePath.empty() && hasDdsExtension(request.filePath)) {
@@ -218,7 +206,8 @@ AssetStreamer::DecodeStatus AssetStreamer::decodeTexture(const TextureRequest& r
         unsigned char header[DDS_MAX_HEADER_SIZE];
         const size_t headerSize = std::min(fileSize, DDS_MAX_HEADER_SIZE);
         file.seekg(0);
-        if (!file.read(reinterpret_cast<char*>(header), static_cast<std::streamsize>(headerSize))) return DecodeStatus::Failed;
+        if (!file.read(reinterpret_cast<char*>(header), static_cast<std::streamsize>(headerSize)))
+            return DecodeStatus::Failed;
 
         auto dds = parseDds(header, headerSize, fileSize);
         if (!dds) {
@@ -228,7 +217,8 @@ AssetStreamer::DecodeStatus AssetStreamer::decodeTexture(const TextureRequest& r
 
         if (!acquireStaging(fileSize)) return DecodeStatus::Stopped;
         result.stagingBytes = fileSize;
-        result.staging = vkutil::createBuffer(e->allocator, fileSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vkutil::HOST_WRITE_MAPPED);
+        result.staging =
+            vkutil::createBuffer(e->allocator, fileSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vkutil::HOST_WRITE_MAPPED);
 
         file.clear();
         file.seekg(0);
@@ -237,9 +227,9 @@ AssetStreamer::DecodeStatus AssetStreamer::decodeTexture(const TextureRequest& r
         }
         VK_CHECK(vmaFlushAllocation(e->allocator, result.staging.allocation, 0, VK_WHOLE_SIZE));
 
-        result.image = vkutil::createImageWithMips(e->device, e->allocator, { dds->width, dds->height, 1 },
-            ddsVkFormat(dds->format, request.srgb), VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-            static_cast<uint32_t>(dds->mips.size()));
+        result.image = vkutil::createImageWithMips(
+            e->device, e->allocator, {dds->width, dds->height, 1}, ddsVkFormat(dds->format, request.srgb),
+            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, static_cast<uint32_t>(dds->mips.size()));
         for (uint32_t level = 0; level < dds->mips.size(); level++) {
             const DdsMip& mip = dds->mips[level];
             result.regions.push_back(mipRegion(mip.offset, level, mip.width, mip.height));
@@ -254,8 +244,8 @@ AssetStreamer::DecodeStatus AssetStreamer::decodeTexture(const TextureRequest& r
     if (!request.filePath.empty()) {
         pixels = stbi_load(request.filePath.c_str(), &width, &height, &channels, 4);
     } else if (!request.encoded.empty()) {
-        pixels = stbi_load_from_memory(request.encoded.data(), static_cast<int>(request.encoded.size()), &width, &height,
-            &channels, 4);
+        pixels = stbi_load_from_memory(request.encoded.data(), static_cast<int>(request.encoded.size()), &width,
+                                       &height, &channels, 4);
     } else if (!request.rgba.empty()) {
         pixels = const_cast<unsigned char*>(request.rgba.data());
         width = static_cast<int>(request.rgbaWidth);
@@ -273,13 +263,15 @@ AssetStreamer::DecodeStatus AssetStreamer::decodeTexture(const TextureRequest& r
         return DecodeStatus::Stopped;
     }
     result.stagingBytes = bytes;
-    result.staging = vkutil::createBuffer(e->allocator, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vkutil::HOST_WRITE_MAPPED);
+    result.staging =
+        vkutil::createBuffer(e->allocator, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vkutil::HOST_WRITE_MAPPED);
     memcpy(result.staging.info.pMappedData, pixels, bytes);
     VK_CHECK(vmaFlushAllocation(e->allocator, result.staging.allocation, 0, VK_WHOLE_SIZE));
     if (fromStbi) stbi_image_free(pixels);
 
     const bool mipmapped = width > 2 && height > 2;
-    result.image = vkutil::createImage(e->device, e->allocator, { (uint32_t)width, (uint32_t)height, 1 },
+    result.image = vkutil::createImage(
+        e->device, e->allocator, {(uint32_t)width, (uint32_t)height, 1},
         request.srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM,
         VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, mipmapped);
     result.regions.push_back(mipRegion(0, 0, (uint32_t)width, (uint32_t)height));
@@ -291,8 +283,7 @@ AssetStreamer::DecodeStatus AssetStreamer::decodeTexture(const TextureRequest& r
 // Main thread
 // ---------------------------------------------------------------------------------------------------------------------
 
-void AssetStreamer::onImported(ParseResult& result)
-{
+void AssetStreamer::onImported(ParseResult& result) {
     auto found = jobs.find(result.jobId);
     if (found == jobs.end()) return;
     LoadJob& job = *found->second;
@@ -311,10 +302,11 @@ void AssetStreamer::onImported(ParseResult& result)
 
     // Materials: constants carry the texture slots, which start out bound to placeholders.
     const size_t materialCount = import.materials.size();
-    scene->materialDataBuffer = vkutil::createBuffer(engine->allocator, sizeof(GPUGLTFMaterial) * materialCount,
+    scene->materialDataBuffer = vkutil::createBuffer(
+        engine->allocator, sizeof(GPUGLTFMaterial) * materialCount,
         VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vkutil::HOST_WRITE_MAPPED);
-    VkBufferDeviceAddressInfo addressInfo { .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,
-        .buffer = scene->materialDataBuffer.buffer };
+    VkBufferDeviceAddressInfo addressInfo{.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,
+                                          .buffer = scene->materialDataBuffer.buffer};
     const VkDeviceAddress materialBufferAddress = vkGetBufferDeviceAddress(engine->device, &addressInfo);
     auto* constantsOut = static_cast<GPUGLTFMaterial*>(scene->materialDataBuffer.info.pMappedData);
 
@@ -328,20 +320,30 @@ void AssetStreamer::onImported(ParseResult& result)
     std::map<std::pair<int, SamplerDesc>, int> slotForTexture;
     auto slotFor = [&](const MaterialTexture& texture) {
         const int textureIndex = texture.index;
-        const auto [entry, added] = slotForTexture.try_emplace({ textureIndex, texture.sampler }, -1);
+        const auto [entry, added] = slotForTexture.try_emplace({textureIndex, texture.sampler}, -1);
         int& slot = entry->second;
         if (added) {
             const VkSampler sampler = engine->materialSampler(texture.sampler);
             VkImageView placeholder = engine->greyImage.imageView;
             switch (import.textures[textureIndex].role) {
-            case TextureRole::Color: placeholder = engine->greyImage.imageView; break;
-            case TextureRole::MetalRough: placeholder = engine->neutralOrmImage.imageView; break;
-            case TextureRole::Normal: placeholder = engine->flatNormalImage.imageView; break;
-            case TextureRole::Emissive: placeholder = engine->blackImage.imageView; break;
-            case TextureRole::Scalar: placeholder = engine->whiteImage.imageView; break;
+                case TextureRole::Color:
+                    placeholder = engine->greyImage.imageView;
+                    break;
+                case TextureRole::MetalRough:
+                    placeholder = engine->neutralOrmImage.imageView;
+                    break;
+                case TextureRole::Normal:
+                    placeholder = engine->flatNormalImage.imageView;
+                    break;
+                case TextureRole::Emissive:
+                    placeholder = engine->blackImage.imageView;
+                    break;
+                case TextureRole::Scalar:
+                    placeholder = engine->whiteImage.imageView;
+                    break;
             }
             slot = engine->reserveGlobalTexture(placeholder, sampler);
-            job.textureSlots[textureIndex].push_back({ slot, sampler });
+            job.textureSlots[textureIndex].push_back({slot, sampler});
             scene->textureSlots.push_back(slot);
         }
         return slot;
@@ -352,12 +354,14 @@ void AssetStreamer::onImported(ParseResult& result)
     for (size_t i = 0; i < materialCount; i++) {
         const MaterialImport& material = import.materials[i];
         GPUGLTFMaterial constants = material.constants;
-        constants.colorTexID = material.colorTexture.index >= 0
-            ? slotFor(material.colorTexture)
-            : engine->addGlobalTexture(engine->whiteImage.imageView, engine->defaultSamplerLinear);
-        constants.metalRoughTexID = material.metalRoughTexture.index >= 0
-            ? slotFor(material.metalRoughTexture)
-            : engine->addGlobalTexture(engine->whiteImage.imageView, engine->defaultSamplerLinear);
+        constants.colorTexID =
+            material.colorTexture.index >= 0
+                ? slotFor(material.colorTexture)
+                : engine->addGlobalTexture(engine->whiteImage.imageView, engine->defaultSamplerLinear);
+        constants.metalRoughTexID =
+            material.metalRoughTexture.index >= 0
+                ? slotFor(material.metalRoughTexture)
+                : engine->addGlobalTexture(engine->whiteImage.imageView, engine->defaultSamplerLinear);
         constants.normalTexID = material.normalTexture.index >= 0 ? slotFor(material.normalTexture) : -1;
         constants.emissiveTexID = material.emissiveTexture.index >= 0 ? slotFor(material.emissiveTexture) : -1;
         constants.metallicTexID = material.metallicTexture.index >= 0 ? slotFor(material.metallicTexture) : -1;
@@ -442,8 +446,7 @@ void AssetStreamer::onImported(ParseResult& result)
     }
 }
 
-void AssetStreamer::update()
-{
+void AssetStreamer::update() {
     std::deque<ParseResult> imported;
     {
         std::lock_guard lock(resultMutex);
@@ -463,7 +466,8 @@ void AssetStreamer::update()
     for (auto it = jobs.begin(); it != jobs.end();) {
         LoadJob& job = *it->second;
         if (job.registered && job.texturesDone == job.texturesTotal) {
-            const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - job.started).count();
+            const double seconds =
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - job.started).count();
             fmt::println("Loaded {} in {:.2f}s ({} textures)", job.key, seconds, job.texturesTotal);
             it = jobs.erase(it);
         } else {
@@ -472,8 +476,7 @@ void AssetStreamer::update()
     }
 }
 
-void AssetStreamer::retire(uint64_t completedTimelineValue)
-{
+void AssetStreamer::retire(uint64_t completedTimelineValue) {
     while (!retireList.empty() && retireList.front().value <= completedTimelineValue) {
         const size_t bytes = retireList.front().bytes;
         retireList.pop_front();
@@ -481,8 +484,7 @@ void AssetStreamer::retire(uint64_t completedTimelineValue)
     }
 }
 
-void AssetStreamer::recordUploads(VkCommandBuffer cmd)
-{
+void AssetStreamer::recordUploads(VkCommandBuffer cmd) {
     size_t recorded = 0;
     // The value this frame's submit signals.
     const uint64_t retireValue = engine->timelineValue + 1;
@@ -498,25 +500,24 @@ void AssetStreamer::recordUploads(VkCommandBuffer cmd)
         const size_t end = begin + std::min(total - begin, kUploadBytesPerFrame - recorded);
 
         if (begin < job.vertexBytes) {
-            VkBufferCopy copy { begin, begin, std::min(end, job.vertexBytes) - begin };
+            VkBufferCopy copy{begin, begin, std::min(end, job.vertexBytes) - begin};
             vkCmdCopyBuffer(cmd, job.geometryStaging.buffer, job.vertexDst, 1, &copy);
         }
         if (end > job.vertexBytes) {
             const size_t indexBegin = std::max(begin, job.vertexBytes);
-            VkBufferCopy copy { indexBegin, indexBegin - job.vertexBytes, end - indexBegin };
+            VkBufferCopy copy{indexBegin, indexBegin - job.vertexBytes, end - indexBegin};
             vkCmdCopyBuffer(cmd, job.geometryStaging.buffer, job.indexDst, 1, &copy);
         }
         recorded += end - begin;
         job.geometryCopied = end;
 
         // Every chunk is made visible, since chunks land in different submits.
-        vkutil::memoryBarrier(cmd,
-            VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-            VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT,
-            VK_ACCESS_2_INDEX_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        vkutil::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                              VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT,
+                              VK_ACCESS_2_INDEX_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
 
         if (end == total) {
-            retireList.push_back({ retireValue, std::move(job.geometryStaging), total });
+            retireList.push_back({retireValue, std::move(job.geometryStaging), total});
             job.geometryRecorded = true;
         }
     }
@@ -538,14 +539,16 @@ void AssetStreamer::recordUploads(VkCommandBuffer cmd)
 
         if (result.image) {
             AllocatedImage& image = *result.image;
-            vkutil::transitionImageForTransferDst(cmd, image.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            vkutil::transitionImageForTransferDst(cmd, image.image, VK_IMAGE_LAYOUT_UNDEFINED,
+                                                  VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             vkCmdCopyBufferToImage(cmd, result.staging.buffer, image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                static_cast<uint32_t>(result.regions.size()), result.regions.data());
+                                   static_cast<uint32_t>(result.regions.size()), result.regions.data());
             if (result.generateMips) {
-                vkutil::generateMipmaps(cmd, image.image, VkExtent2D { image.imageExtent.width, image.imageExtent.height });
+                vkutil::generateMipmaps(cmd, image.image,
+                                        VkExtent2D{image.imageExtent.width, image.imageExtent.height});
             } else {
                 vkutil::transitionImageForShaderSampling(cmd, image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                                                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             }
 
             const VkImageView view = image.imageView;
@@ -553,7 +556,7 @@ void AssetStreamer::recordUploads(VkCommandBuffer cmd)
                 engine->retargetGlobalTexture(slot, view, sampler);
             }
             job.scene->images[result.key] = std::move(image);
-            retireList.push_back({ retireValue, std::move(result.staging), result.stagingBytes });
+            retireList.push_back({retireValue, std::move(result.staging), result.stagingBytes});
             recorded += result.stagingBytes;
         } else if (job.textureRoles[result.textureIndex] == TextureRole::Color) {
             for (const auto& [slot, sampler] : job.textureSlots[result.textureIndex]) {

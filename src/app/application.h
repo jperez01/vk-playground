@@ -6,19 +6,17 @@
 #define APPLICATION_H
 #include "vk_engine.h"
 
-
 class Application {
 public:
     Application();
 
     VulkanEngine engine;
     Camera mainCamera;
-    bool isInitialized { false };
+    bool isInitialized{false};
     bool freezeRendering{false};
 
     void run();
     void cleanup();
 };
 
-
-#endif //APPLICATION_H
+#endif  // APPLICATION_H

@@ -16,8 +16,8 @@ struct SurfaceBinder {
             lastPipeline = pipeline;
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->pipeline);
             vkCmdSetCullMode(cmd, pipeline->cullMode);
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->layout, 0, 1,
-                &globalDescriptor, 0, nullptr);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->layout, 0, 1, &globalDescriptor, 0,
+                                    nullptr);
         }
         if (indexBuffer != lastIndexBuffer) {
             lastIndexBuffer = indexBuffer;
@@ -26,7 +26,5 @@ struct SurfaceBinder {
     }
 
     // The editor guide pipeline replaces the mesh bindings; force a rebind afterwards.
-    void invalidatePipeline() {
-        lastPipeline = nullptr;
-    }
+    void invalidatePipeline() { lastPipeline = nullptr; }
 };

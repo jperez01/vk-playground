@@ -8,9 +8,9 @@
 #include <array>
 
 struct BloomSettings {
-    bool enabled { true };
-    float intensity { 0.1f };    // bloom added to the HDR color before tone mapping
-    float threshold { 1.0f };    // scene-linear brightness above which pixels glow
+    bool enabled{true};
+    float intensity{0.1f};  // bloom added to the HDR color before tone mapping
+    float threshold{1.0f};  // scene-linear brightness above which pixels glow
     bool active() const { return enabled && intensity > 0.f; }
 };
 
@@ -28,7 +28,8 @@ public:
     // Transitions the bloom image and, when `settings.active()`, builds the chain from `source`, which must be in
     // GENERAL layout and hold `drawExtent` valid texels. The image is transitioned even when bloom is off because the
     // tonemap pass always binds it.
-    void record(VkCommandBuffer cmd, const AllocatedImage& source, VkExtent2D drawExtent, const BloomSettings& settings);
+    void record(VkCommandBuffer cmd, const AllocatedImage& source, VkExtent2D drawExtent,
+                const BloomSettings& settings);
 
     VkImageView outputView() const { return views_[0]; }
     VkSampler sampler() const { return sampler_; }
@@ -44,12 +45,12 @@ private:
     VkExtent2D allocatedExtent(uint32_t mip) const;
     void destroyTargets();
 
-    PFN_vkCmdPushDescriptorSetKHR pushDescriptor_ { nullptr };
-    AllocatedImage image_;                       // half resolution, `mipCount_` mips
-    std::array<VkImageView, maxMips> views_ {};  // one single-mip view per level
-    uint32_t mipCount_ { 0 };
-    VkSampler sampler_ { VK_NULL_HANDLE };
-    VkPipeline pipeline_ { VK_NULL_HANDLE };
-    VkPipelineLayout pipelineLayout_ { VK_NULL_HANDLE };
-    VkDescriptorSetLayout descriptorLayout_ { VK_NULL_HANDLE };
+    PFN_vkCmdPushDescriptorSetKHR pushDescriptor_{nullptr};
+    AllocatedImage image_;                      // half resolution, `mipCount_` mips
+    std::array<VkImageView, maxMips> views_{};  // one single-mip view per level
+    uint32_t mipCount_{0};
+    VkSampler sampler_{VK_NULL_HANDLE};
+    VkPipeline pipeline_{VK_NULL_HANDLE};
+    VkPipelineLayout pipelineLayout_{VK_NULL_HANDLE};
+    VkDescriptorSetLayout descriptorLayout_{VK_NULL_HANDLE};
 };

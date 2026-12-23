@@ -4,8 +4,7 @@
 #include <cstdio>
 #include <exception>
 
-int main(int argc, char* argv[])
-{
+int main(int argc, char* argv[]) {
     try {
         Application app;
         app.run();

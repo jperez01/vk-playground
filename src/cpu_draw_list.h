@@ -16,7 +16,7 @@ public:
 
     // Returns filtered opaque IDs until the next prepareFrustumCulled() call.
     std::span<const uint32_t> prepareFrustumCulled(const GpuScene& scene, const glm::vec3& cameraPos,
-        const learning::FrustumPlanes& frustum);
+                                                   const learning::FrustumPlanes& frustum);
 
     // Opaque IDs inside `frustum` only, for depth-only passes such as shadow casters; transparent objects and the
     // transparent sort are left alone. Valid until the next prepare call.

@@ -1,0 +1,31 @@
+name: Format
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: format-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  clang-format:
+    name: Check C++ formatting
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run clang-format
+        run: |
+          python3 -m venv "$RUNNER_TEMP/clang-format"
+          "$RUNNER_TEMP/clang-format/bin/pip" install --require-hashes --only-binary=:all: -r scripts/ci/clang-format-requirements.txt
+          git ls-files -z 'src/*.cpp' 'src/*.h' 'shared/*.cpp' 'shared/*.h' 'exercises/*.cpp' |
+            xargs -0 "$RUNNER_TEMP/clang-format/bin/clang-format" --dry-run --Werror

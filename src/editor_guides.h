@@ -9,7 +9,8 @@ public:
     bool showAxes = true;
 
     void init(VkDevice device, VkDescriptorSetLayout sceneLayout, VkFormat colorFormat, VkFormat depthFormat);
-    void draw(VkCommandBuffer cmd, VkDescriptorSet sceneDescriptor, const glm::mat4& viewProjection, VkExtent2D extent) const;
+    void draw(VkCommandBuffer cmd, VkDescriptorSet sceneDescriptor, const glm::mat4& viewProjection,
+              VkExtent2D extent) const;
     void cleanup(VkDevice device);
 
 private:

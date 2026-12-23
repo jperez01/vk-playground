@@ -24,43 +24,43 @@ struct Mesh {
     std::vector<uint32_t> indices;
     std::string name;
     unsigned int materialIndex;
-    glm::vec3 boundsMin { 0.f }, boundsMax { 0.f };
+    glm::vec3 boundsMin{0.f}, boundsMax{0.f};
 };
 
 struct TextureRef {
     std::string path;                    // resolved file path, or overallPath + embedded name
     std::vector<unsigned char> encoded;  // embedded compressed bytes (aiTexture mHeight == 0)
     std::vector<unsigned char> rgba;     // embedded raw texels as RGBA8 (aiTexture mHeight != 0)
-    uint32_t width { 0 }, height { 0 };
+    uint32_t width{0}, height{0};
 };
 
 enum class AlphaMode : uint8_t { Opaque, Mask, Blend };
 
 struct MetalRoughFactors {
-    glm::vec4 baseColor { 1.f }; // linear; a is opacity
-    float metallic { 1.f };
-    float roughness { 1.f };
+    glm::vec4 baseColor{1.f};  // linear; a is opacity
+    float metallic{1.f};
+    float roughness{1.f};
 };
 
 struct MaterialInfo {
     std::string name;
-    bool gltf { false };                         // maps follow the glTF conventions
-    float normalScale { 1.f }, occlusionStrength { 1.f };
-    AlphaMode alphaMode { AlphaMode::Opaque }; // glTF only, as are the two fields below
-    float alphaCutoff { 0.5f };
-    bool twoSided { false };
-    std::optional<MetalRoughFactors> metalRough; // glTF metallic-roughness materials only
+    bool gltf{false};  // maps follow the glTF conventions
+    float normalScale{1.f}, occlusionStrength{1.f};
+    AlphaMode alphaMode{AlphaMode::Opaque};  // glTF only, as are the two fields below
+    float alphaCutoff{0.5f};
+    bool twoSided{false};
+    std::optional<MetalRoughFactors> metalRough;  // glTF metallic-roughness materials only
     std::vector<uint32_t> textureIndices;
     std::vector<std::string> textureFileTypes;
     std::vector<SamplerDesc> textureSamplers;
-    glm::vec3 emissive { 0.f }; // linear emitted radiance color; zero when the file has none
+    glm::vec3 emissive{0.f};  // linear emitted radiance color; zero when the file has none
 };
 
 class Model {
 public:
     Model(const std::string& filePath);
 
-    bool loaded { false };
+    bool loaded{false};
     std::string overallPath;
 
     std::vector<Mesh> meshes;
@@ -68,7 +68,7 @@ public:
     std::vector<MaterialInfo> materialInfo;
     std::vector<TextureRef> textures;
     std::vector<SceneLight> lights;
-    float unitsPerMeter { 1.f };
+    float unitsPerMeter{1.f};
 
 private:
     std::unordered_map<std::string, uint32_t> textureIndexByPath;
@@ -81,8 +81,7 @@ private:
     void populateTextures(const aiScene* scene, bool gltf);
 
     std::string resolveTexturePath(const std::string& assimpPath) const;
-    std::vector<uint32_t> loadMaterialTextures(const aiScene *scene, const aiMaterial *material, aiTextureType type);
+    std::vector<uint32_t> loadMaterialTextures(const aiScene* scene, const aiMaterial* material, aiTextureType type);
 };
 
-
-#endif //MODEL_H
+#endif  // MODEL_H

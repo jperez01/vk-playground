@@ -224,6 +224,14 @@ CI runs clang-tidy on each pull request, and any finding fails the build. The ru
 ./scripts/run-clang-tidy.ps1
 ```
 
+CI also checks C++ formatting against `.clang-format`. To format the code, use clang-format 23:
+
+```powershell
+clang-format -i (git ls-files 'src/*.cpp' 'src/*.h' 'shared/*.cpp' 'shared/*.h' 'exercises/*.cpp')
+```
+
+`.git-blame-ignore-revs` lists commits that only change formatting. GitHub's blame view skips them; for local blame, run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once.
+
 ## Project layout
 
 | Path | Contents |

@@ -18,8 +18,7 @@ public:
     // `localPivot` is the point of the node's local space the handles are centered on; moving, rotating and
     // scaling act around it, and the node's transform stays consistent with the object it carries.
     bool draw(Node* node, const glm::vec3& localPivot, const glm::mat4& view, const glm::mat4& projection,
-        ImVec2 renderPosition, ImVec2 renderSize, ImVec2 clipPosition,
-        ImVec2 clipSize, bool pointerAvailable);
+              ImVec2 renderPosition, ImVec2 renderSize, ImVec2 clipPosition, ImVec2 clipSize, bool pointerAvailable);
     bool capturesMouse() const;
     bool isUsing() const;
 
@@ -32,4 +31,4 @@ private:
     bool using_ = false;
 };
 
-}
+}  // namespace Editor

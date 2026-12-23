@@ -21,11 +21,9 @@
 #include "scene_picking.h"
 #include <vector>
 
-
-std::optional<std::string> openFileDialog()
-{
+std::optional<std::string> openFileDialog() {
     nfdopendialogu8args_t args = {};
-    nfdu8char_t *outPath;
+    nfdu8char_t* outPath;
     nfdresult_t result = NFD_OpenDialogU8_With(&outPath, &args);
 
     if (result == NFD_OKAY) {
@@ -83,8 +81,7 @@ struct EditorState {
 EditorState state;
 
 // Rebuild presentation data only when a scene is added, removed, or replaced.
-void syncFiles(const VulkanEngine& engine)
-{
+void syncFiles(const VulkanEngine& engine) {
     bool changed = state.files.size() != engine.loadedScenes.size();
     for (const auto& file : state.files) {
         const auto it = engine.loadedScenes.find(file.path);
@@ -99,14 +96,12 @@ void syncFiles(const VulkanEngine& engine)
     state.files.clear();
     for (const auto& [path, scene] : engine.loadedScenes) {
         const std::filesystem::path source(path);
-        state.files.push_back({ path, source.filename().string(), source.extension().string(), scene });
+        state.files.push_back({path, source.filename().string(), source.extension().string(), scene});
     }
-    std::sort(state.files.begin(), state.files.end(), [](const FileEntry& a, const FileEntry& b) {
-        return a.path < b.path;
-    });
-    const auto selected = std::find_if(state.files.begin(), state.files.end(), [](const FileEntry& file) {
-        return file.path == state.selectedFile;
-    });
+    std::sort(state.files.begin(), state.files.end(),
+              [](const FileEntry& a, const FileEntry& b) { return a.path < b.path; });
+    const auto selected = std::find_if(state.files.begin(), state.files.end(),
+                                       [](const FileEntry& file) { return file.path == state.selectedFile; });
     if (selected == state.files.end()) {
         state.selectedFile = state.files.empty() ? std::string{} : state.files.front().path;
     }
@@ -114,8 +109,7 @@ void syncFiles(const VulkanEngine& engine)
 
 constexpr ImVec2 minimumViewportSize(320.f, 240.f);
 
-void reserveViewportSize(ImGuiDockNode* node, ImVec2 minimum)
-{
+void reserveViewportSize(ImGuiDockNode* node, ImVec2 minimum) {
     ImGuiDockNode* parent = node->ParentNode;
     if (!parent) return;
     ImGuiDockNode* sibling = parent->ChildNodes[parent->ChildNodes[0] == node ? 1 : 0];
@@ -123,8 +117,7 @@ void reserveViewportSize(ImGuiDockNode* node, ImVec2 minimum)
     const float separator = ImGui::GetStyle().DockingSeparatorSize;
     const float paneMinimum = ImGui::GetStyle().WindowMinSize[axis];
     ImVec2 parentMinimum = minimum;
-    if (sibling->IsVisible)
-        parentMinimum[axis] += paneMinimum + separator;
+    if (sibling->IsVisible) parentMinimum[axis] += paneMinimum + separator;
     reserveViewportSize(parent, parentMinimum);
 
     if (!sibling->IsVisible) return;
@@ -138,8 +131,7 @@ void reserveViewportSize(ImGuiDockNode* node, ImVec2 minimum)
     ImGui::DockNodeTreeUpdatePosSize(parent, parent->Pos, parent->Size, nullptr);
 }
 
-ImGuiID drawDockspace()
-{
+ImGuiID drawDockspace() {
     const ImGuiID id = ImGui::GetID("EditorDockspace");
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     if (state.resetLayout || !ImGui::DockBuilderGetNode(id)) {
@@ -162,18 +154,13 @@ ImGuiID drawDockspace()
         state.resetLayout = false;
     }
     ImGui::DockSpaceOverViewport(id, viewport, ImGuiDockNodeFlags_PassthruCentralNode);
-    if (auto* center = ImGui::DockBuilderGetCentralNode(id))
-        reserveViewportSize(center, minimumViewportSize);
+    if (auto* center = ImGui::DockBuilderGetCentralNode(id)) reserveViewportSize(center, minimumViewportSize);
     return id;
 }
 
-const char* nodeName(const Node& node)
-{
-    return node.name.empty() ? "(unnamed node)" : node.name.c_str();
-}
+const char* nodeName(const Node& node) { return node.name.empty() ? "(unnamed node)" : node.name.c_str(); }
 
-bool isAncestorOfSelection(const Node& node)
-{
+bool isAncestorOfSelection(const Node& node) {
     const auto selected = state.selectedNode.lock();
     if (!selected) return false;
     for (auto parent = selected->parent.lock(); parent; parent = parent->parent.lock()) {
@@ -182,8 +169,7 @@ bool isAncestorOfSelection(const Node& node)
     return false;
 }
 
-void drawNode(const FileEntry& file, const std::shared_ptr<Node>& node)
-{
+void drawNode(const FileEntry& file, const std::shared_ptr<Node>& node) {
     ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
     if (node->children.empty()) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
     if (node->parent.expired()) flags |= ImGuiTreeNodeFlags_DefaultOpen;
@@ -206,8 +192,7 @@ void drawNode(const FileEntry& file, const std::shared_ptr<Node>& node)
     }
 }
 
-void drawScene()
-{
+void drawScene() {
     if (!state.sceneOpen) return;
     if (state.focusPrimaryPanes) ImGui::SetNextWindowFocus();
     if (ImGui::Begin("Scene", &state.sceneOpen)) {
@@ -217,8 +202,10 @@ void drawScene()
             if (!scene) continue;
             ImGui::PushID(file.path.c_str());
             if (state.revealSelection && state.selectedFile == file.path) ImGui::SetNextItemOpen(true);
-            const bool open = ImGui::TreeNodeEx("scene", ImGuiTreeNodeFlags_DefaultOpen |
-                ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth, "%s", file.name.c_str());
+            const bool open = ImGui::TreeNodeEx(
+                "scene",
+                ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth,
+                "%s", file.name.c_str());
             if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
                 state.selectedFile = file.path;
                 state.selectedNode.reset();
@@ -235,19 +222,16 @@ void drawScene()
     ImGui::End();
 }
 
-void drawMatrix(const char* label, const glm::mat4& matrix)
-{
+void drawMatrix(const char* label, const glm::mat4& matrix) {
     if (ImGui::TreeNode(label)) {
         for (int row = 0; row < 4; ++row) {
-            ImGui::Text("% .3f  % .3f  % .3f  % .3f",
-                matrix[0][row], matrix[1][row], matrix[2][row], matrix[3][row]);
+            ImGui::Text("% .3f  % .3f  % .3f  % .3f", matrix[0][row], matrix[1][row], matrix[2][row], matrix[3][row]);
         }
         ImGui::TreePop();
     }
 }
 
-void drawFiles()
-{
+void drawFiles() {
     if (!state.filesOpen) return;
     if (state.focusPrimaryPanes) ImGui::SetNextWindowFocus();
     if (ImGui::Begin("Files / Inspector", &state.filesOpen)) {
@@ -298,14 +282,12 @@ void drawFiles()
     ImGui::End();
 }
 
-const StatsSnapshot* refreshStats(const VulkanEngine& engine, std::chrono::steady_clock::time_point now)
-{
+const StatsSnapshot* refreshStats(const VulkanEngine& engine, std::chrono::steady_clock::time_point now) {
     // The UI runs before geometry recording. Wait for the selected mode's first result;
     // GPU visibility counters are collected when the first submitted slot is reused.
     const auto mode = engine.cullMode;
     const auto samples = engine.stats.geometryRecordSamples;
-    if (mode != engine.geometryRecordMode || samples == 0 ||
-        (mode == CullMode::Gpu && samples <= FRAME_OVERLAP)) {
+    if (mode != engine.geometryRecordMode || samples == 0 || (mode == CullMode::Gpu && samples <= FRAME_OVERLAP)) {
         state.statsSnapshot.reset();
         return nullptr;
     }
@@ -320,19 +302,16 @@ const StatsSnapshot* refreshStats(const VulkanEngine& engine, std::chrono::stead
         snapshot.gpuTotalMs = engine.gpuProfiler.totalMs();
         for (size_t i = 0; i < static_cast<size_t>(GpuPass::CullDispatch); ++i)
             snapshot.gpuPassMs[i] = engine.gpuProfiler.passMs(static_cast<GpuPass>(i));
-        if (mode == CullMode::Gpu)
-            snapshot.cullDispatchMs = engine.gpuProfiler.cullDispatchMs();
+        if (mode == CullMode::Gpu) snapshot.cullDispatchMs = engine.gpuProfiler.cullDispatchMs();
     }
     return &snapshot;
 }
 
-void drawStatsTimings(const StatsSnapshot& snapshot, bool gpuTimestampsSupported)
-{
+void drawStatsTimings(const StatsSnapshot& snapshot, bool gpuTimestampsSupported) {
     const auto& counters = snapshot.counters;
     ImGui::Text("frametime %.1f ms", counters.frametime);
-    ImGui::Text("geometry record (CPU) %.3f ms (avg %.3f, max %.3f over %u frames)",
-        counters.geometryRecordTime, counters.geometryRecordTimeAvg,
-        counters.geometryRecordTimeMax, counters.geometryRecordSamples);
+    ImGui::Text("geometry record (CPU) %.3f ms (avg %.3f, max %.3f over %u frames)", counters.geometryRecordTime,
+                counters.geometryRecordTimeAvg, counters.geometryRecordTimeMax, counters.geometryRecordSamples);
     if (!gpuTimestampsSupported) {
         ImGui::Text("GPU timestamps not supported");
         return;
@@ -350,8 +329,7 @@ void drawStatsTimings(const StatsSnapshot& snapshot, bool gpuTimestampsSupported
     }
 }
 
-void drawStats(VulkanEngine& engine)
-{
+void drawStats(VulkanEngine& engine) {
     if (!state.statsOpen) return;
     if (ImGui::Begin("Stats", &state.statsOpen, ImGuiWindowFlags_NoFocusOnAppearing)) {
         const auto* snapshot = refreshStats(engine, std::chrono::steady_clock::now());
@@ -360,9 +338,11 @@ void drawStats(VulkanEngine& engine)
         else
             ImGui::TextDisabled("Waiting for frame stats...");
         const char* names[] = {"FIFO (vsync)", "MAILBOX", "IMMEDIATE"};
-        const VkPresentModeKHR modes[] = {VK_PRESENT_MODE_FIFO_KHR, VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR};
+        const VkPresentModeKHR modes[] = {VK_PRESENT_MODE_FIFO_KHR, VK_PRESENT_MODE_MAILBOX_KHR,
+                                          VK_PRESENT_MODE_IMMEDIATE_KHR};
         int current = 0;
-        for (int i = 0; i < 3; ++i) if (modes[i] == engine.presentMode) current = i;
+        for (int i = 0; i < 3; ++i)
+            if (modes[i] == engine.presentMode) current = i;
         if (ImGui::Combo("Present mode", &current, names, 3)) {
             engine.presentMode = modes[current];
             engine.resizeRequested = true;
@@ -373,8 +353,7 @@ void drawStats(VulkanEngine& engine)
             ImGui::Text("draws %i", counters.drawcallCount);
             ImGui::Text("draw API calls %u", counters.apiDrawCalls);
             ImGui::Text("culled surfaces %u / %u", counters.culledSurfaces, counters.candidateSurfaces);
-            if (snapshot->mode == CullMode::Gpu)
-            {
+            if (snapshot->mode == CullMode::Gpu) {
                 ImGui::Text("late-pass surfaces %u", counters.lateSurfaces);
                 ImGui::Text("occluded surfaces %u", counters.occludedSurfaces);
             }
@@ -383,8 +362,7 @@ void drawStats(VulkanEngine& engine)
     ImGui::End();
 }
 
-void drawPostProcessing(VulkanEngine& engine)
-{
+void drawPostProcessing(VulkanEngine& engine) {
     if (!state.postProcessingOpen) return;
     // Existing layouts already have a dock for Files but no saved position for this panel.
     if (const ImGuiWindow* files = ImGui::FindWindowByName("Files / Inspector"); files && files->DockId)
@@ -404,8 +382,7 @@ void drawPostProcessing(VulkanEngine& engine)
     ImGui::End();
 }
 
-void drawLights(VulkanEngine& engine)
-{
+void drawLights(VulkanEngine& engine) {
     if (!state.lightsOpen) return;
     if (ImGui::Begin("Lights", &state.lightsOpen, ImGuiWindowFlags_NoFocusOnAppearing)) {
         ImGui::SeparatorText("Sun");
@@ -419,18 +396,22 @@ void drawLights(VulkanEngine& engine)
         ImGui::SliderFloat("Depth bias (texels)", &engine.shadows.depthBiasTexels, 0.f, 8.f);
         ImGui::SeparatorText("Lights");
         ImGui::CheckboxFlags("Cluster shading", &engine.sceneData.clusterShading, 1);
-        ImGui::Combo("Cluster view", &engine.sceneData.clusterDebugView, "Off\0Tiles (x, y)\0Depth slices (z)\0Lights per cluster\0");
+        ImGui::Combo("Cluster view", &engine.sceneData.clusterDebugView,
+                     "Off\0Tiles (x, y)\0Depth slices (z)\0Lights per cluster\0");
         ImGui::DragFloat("Directional scale", &engine.lighting.directionalScale, 0.0001f, 0.f, 100.f, "%.5f",
-            ImGuiSliderFlags_Logarithmic);
+                         ImGuiSliderFlags_Logarithmic);
         ImGui::DragFloat("Point/spot scale", &engine.lighting.punctualScale, 0.00001f, 0.f, 100.f, "%.6f",
-            ImGuiSliderFlags_Logarithmic);
+                         ImGuiSliderFlags_Logarithmic);
         ImGui::Checkbox("Emissive lights", &engine.lighting.emissiveLights);
-        ImGui::DragFloat("Emissive scale", &engine.lighting.emissiveScale, 1.f, 0.f, 1e6f, "%.1f", ImGuiSliderFlags_Logarithmic);
-        ImGui::Text("Uploaded %u of %u enabled (max %d)", engine.sceneData.lightCount, engine.stats.enabledLights, MAX_SCENE_LIGHTS);
+        ImGui::DragFloat("Emissive scale", &engine.lighting.emissiveScale, 1.f, 0.f, 1e6f, "%.1f",
+                         ImGuiSliderFlags_Logarithmic);
+        ImGui::Text("Uploaded %u of %u enabled (max %d)", engine.sceneData.lightCount, engine.stats.enabledLights,
+                    MAX_SCENE_LIGHTS);
 
         const auto drawLight = [](const LoadedScene& scene, SceneLight& light, size_t index) {
             const char* typeName = light.type == LightType::Directional ? "Directional"
-                : light.type == LightType::Point ? "Point" : "Spot";
+                                   : light.type == LightType::Point     ? "Point"
+                                                                        : "Spot";
             ImGui::PushID(static_cast<int>(index));
             if (ImGui::TreeNode("light", "%s [%s]", light.name.c_str(), typeName)) {
                 ImGui::Checkbox("Enabled", &light.enabled);
@@ -460,8 +441,9 @@ void drawLights(VulkanEngine& engine)
                     const bool pitchChanged = ImGui::SliderAngle("Pitch", &pitch, -90.f, 90.f);
                     const bool yawChanged = ImGui::SliderAngle("Yaw", &yaw, -180.f, 180.f);
                     if (pitchChanged || yawChanged) {
-                        light.direction = glm::normalize(glm::inverse(basis)
-                            * glm::vec3(std::cos(pitch) * std::cos(yaw), std::sin(pitch), std::cos(pitch) * std::sin(yaw)));
+                        light.direction = glm::normalize(glm::inverse(basis) *
+                                                         glm::vec3(std::cos(pitch) * std::cos(yaw), std::sin(pitch),
+                                                                   std::cos(pitch) * std::sin(yaw)));
                     }
                 }
                 ImGui::TreePop();
@@ -476,7 +458,8 @@ void drawLights(VulkanEngine& engine)
             any = true;
             ImGui::PushID(file.path.c_str());
             const std::string fileName = std::filesystem::path(file.path).filename().string();
-            if (ImGui::TreeNodeEx("file", ImGuiTreeNodeFlags_DefaultOpen, "%s (%zu)", fileName.c_str(), scene->lights.size())) {
+            if (ImGui::TreeNodeEx("file", ImGuiTreeNodeFlags_DefaultOpen, "%s (%zu)", fileName.c_str(),
+                                  scene->lights.size())) {
                 size_t emissiveCount = 0;
                 for (size_t i = 0; i < scene->lights.size(); i++) {
                     if (scene->lights[i].emissive) {
@@ -500,13 +483,12 @@ void drawLights(VulkanEngine& engine)
     ImGui::End();
 }
 // Selects the mesh node under the mouse, or clears the selection when the ray hits nothing.
-void pickNodeAtMouse(VulkanEngine& engine, const glm::mat4& view, const ImGuiViewport& viewport)
-{
+void pickNodeAtMouse(VulkanEngine& engine, const glm::mat4& view, const ImGuiViewport& viewport) {
     const GpuScene* scene = engine.pickableScene();
     if (!scene) return;
     const ImVec2 mouse = ImGui::GetMousePos();
-    const Editor::Ray ray = Editor::viewportRay({ mouse.x, mouse.y }, { viewport.Pos.x, viewport.Pos.y },
-        { viewport.Size.x, viewport.Size.y }, view, engine.sceneData.proj);
+    const Editor::Ray ray = Editor::viewportRay({mouse.x, mouse.y}, {viewport.Pos.x, viewport.Pos.y},
+                                                {viewport.Size.x, viewport.Size.y}, view, engine.sceneData.proj);
     const Node* hit = Editor::pickNode(*scene, ray);
     if (!hit) {
         state.selectedNode.reset();
@@ -526,23 +508,23 @@ void pickNodeAtMouse(VulkanEngine& engine, const glm::mat4& view, const ImGuiVie
 
 // Outlines the node's oriented box on the ImGui background list, below panes and above the rendered scene.
 void drawSelectionOutline(const Node& node, const Editor::LocalBox& box, const glm::mat4& view,
-    const glm::mat4& projection, const ImGuiViewport& viewport, ImVec2 clipPosition, ImVec2 clipSize)
-{
+                          const glm::mat4& projection, const ImGuiViewport& viewport, ImVec2 clipPosition,
+                          ImVec2 clipSize) {
     const glm::mat4 toClip = projection * view * node.worldTransform;
     ImVec2 points[8];
     bool visible[8];
     for (int i = 0; i < 8; i++) {
-        const glm::vec3 corner = box.center + box.halfExtents
-            * glm::vec3((i & 1) ? 1.f : -1.f, (i & 2) ? 1.f : -1.f, (i & 4) ? 1.f : -1.f);
+        const glm::vec3 corner =
+            box.center + box.halfExtents * glm::vec3((i & 1) ? 1.f : -1.f, (i & 2) ? 1.f : -1.f, (i & 4) ? 1.f : -1.f);
         const glm::vec4 clip = toClip * glm::vec4(corner, 1.f);
         visible[i] = clip.w > 1e-4f;
         points[i] = ImVec2(viewport.Pos.x + (clip.x / clip.w * 0.5f + 0.5f) * viewport.Size.x,
-            viewport.Pos.y + (clip.y / clip.w * 0.5f + 0.5f) * viewport.Size.y);
+                           viewport.Pos.y + (clip.y / clip.w * 0.5f + 0.5f) * viewport.Size.y);
     }
     ImDrawList* drawList = ImGui::GetBackgroundDrawList(const_cast<ImGuiViewport*>(&viewport));
     drawList->PushClipRect(clipPosition, ImVec2(clipPosition.x + clipSize.x, clipPosition.y + clipSize.y), true);
     for (int i = 0; i < 8; i++) {
-        for (int bit : { 1, 2, 4 }) {
+        for (int bit : {1, 2, 4}) {
             // Edges with a corner behind the camera are skipped rather than clipped.
             if ((i & bit) || !visible[i] || !visible[i | bit]) continue;
             drawList->AddLine(points[i], points[i | bit], IM_COL32(255, 170, 40, 255), 1.5f);
@@ -553,11 +535,10 @@ void drawSelectionOutline(const Node& node, const Editor::LocalBox& box, const g
 
 // Ctrl+W/E/R pick translate/rotate/scale and Ctrl+Q toggles local axes (plain WASD flies the camera). Ignored while
 // typing, while an item is active, during a gizmo drag, or with Alt/Super held.
-void handleGizmoShortcuts()
-{
+void handleGizmoShortcuts() {
     const ImGuiIO& io = ImGui::GetIO();
-    if (!io.KeyCtrl || io.WantTextInput || ImGui::IsAnyItemActive() || state.transformGizmo.isUsing()
-        || io.KeyAlt || io.KeySuper) {
+    if (!io.KeyCtrl || io.WantTextInput || ImGui::IsAnyItemActive() || state.transformGizmo.isUsing() || io.KeyAlt ||
+        io.KeySuper) {
         return;
     }
     auto& gizmo = state.transformGizmo;
@@ -568,11 +549,11 @@ void handleGizmoShortcuts()
 }
 
 // Mode buttons in the viewport's top-left corner.
-void drawGizmoToolbar(ImVec2 clipPosition)
-{
-    constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove
-        | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing
-        | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDocking;
+void drawGizmoToolbar(ImVec2 clipPosition) {
+    constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                                       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize |
+                                       ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav |
+                                       ImGuiWindowFlags_NoDocking;
     ImGui::SetNextWindowPos(ImVec2(clipPosition.x + 12.f, clipPosition.y + 12.f));
     ImGui::SetNextWindowBgAlpha(0.6f);
     if (ImGui::Begin("##GizmoToolbar", nullptr, flags)) {
@@ -590,16 +571,16 @@ void drawGizmoToolbar(ImVec2 clipPosition)
         ImGui::BeginDisabled(gizmo.operation == Editor::TransformOperation::Scale);
         ImGui::Checkbox("Local (Ctrl+Q)", &gizmo.localSpace);
         ImGui::EndDisabled();
-        if (gizmo.operation == Editor::TransformOperation::Scale && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        if (gizmo.operation == Editor::TransformOperation::Scale &&
+            ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("Scaling always uses local axes.");
     }
     ImGui::End();
 }
 
-} // namespace
+}  // namespace
 
-void Editor::handleUi(VulkanEngine* engine, Camera& camera)
-{
+void Editor::handleUi(VulkanEngine* engine, Camera& camera) {
     if (!state.pendingSelection.empty()) {
         if (engine->loadedScenes.contains(state.pendingSelection)) {
             state.selectedFile = state.pendingSelection;
@@ -631,14 +612,22 @@ void Editor::handleUi(VulkanEngine* engine, Camera& camera)
             ImGui::SeparatorText("Culling");
             if (ImGui::MenuItem("None", nullptr, engine->cullMode == CullMode::None)) engine->cullMode = CullMode::None;
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Draw every candidate surface, for comparing rendering and draw counts without culling.");
-            if (ImGui::MenuItem("CPU frustum", nullptr, engine->cullMode == CullMode::Cpu)) engine->cullMode = CullMode::Cpu;
+                ImGui::SetTooltip(
+                    "Draw every candidate surface, for comparing rendering and draw counts without culling.");
+            if (ImGui::MenuItem("CPU frustum", nullptr, engine->cullMode == CullMode::Cpu))
+                engine->cullMode = CullMode::Cpu;
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("The CPU tests each surface's world bounds and draws visible surfaces one call each.");
-            if (ImGui::MenuItem("GPU frustum", nullptr, engine->cullMode == CullMode::Gpu)) engine->cullMode = CullMode::Gpu;
+                ImGui::SetTooltip(
+                    "The CPU tests each surface's world bounds and draws visible surfaces one call each.");
+            if (ImGui::MenuItem("GPU frustum", nullptr, engine->cullMode == CullMode::Gpu))
+                engine->cullMode = CullMode::Gpu;
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("A compute shader decides visibility; opaque surfaces are compacted and drawn with indirect count.\nStats show the shader's counts of visible draws and triangles, read back two frames late.");
-            if (ImGui::MenuItem("Occlusion culling", nullptr, engine->occlusionCulling, engine->cullMode == CullMode::Gpu))
+                ImGui::SetTooltip(
+                    "A compute shader decides visibility; opaque surfaces are compacted and drawn with indirect "
+                    "count.\nStats show the shader's counts of visible draws and triangles, read back two frames "
+                    "late.");
+            if (ImGui::MenuItem("Occlusion culling", nullptr, engine->occlusionCulling,
+                                engine->cullMode == CullMode::Gpu))
                 engine->occlusionCulling = !engine->occlusionCulling;
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("GPU culling only: also skip surfaces hidden behind the depth pyramid.");
@@ -649,9 +638,10 @@ void Editor::handleUi(VulkanEngine* engine, Camera& camera)
         if (ImGui::BeginMenu("Camera")) {
             ImGui::TextDisabled("WASD movement speed");
             ImGui::SetNextItemWidth(220.f);
-            ImGui::SliderFloat("Move speed", &camera.movementSpeed, 0.1f, 1000.f,
-                "%.1f units/s", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ctrl+click to enter a speed (up to 1000). Raise it for large models.");
+            ImGui::SliderFloat("Move speed", &camera.movementSpeed, 0.1f, 1000.f, "%.1f units/s",
+                               ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Ctrl+click to enter a speed (up to 1000). Raise it for large models.");
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Gizmo")) {
@@ -672,7 +662,8 @@ void Editor::handleUi(VulkanEngine* engine, Camera& camera)
             if (load.importing) {
                 ImGui::TextDisabled("Loading %s: importing", load.fileName.c_str());
             } else {
-                ImGui::TextDisabled("Loading %s: textures %u/%u", load.fileName.c_str(), load.texturesDone, load.texturesTotal);
+                ImGui::TextDisabled("Loading %s: textures %u/%u", load.fileName.c_str(), load.texturesDone,
+                                    load.texturesTotal);
             }
         }
         ImGui::EndMainMenuBar();
@@ -694,8 +685,8 @@ void Editor::handleUi(VulkanEngine* engine, Camera& camera)
     // Pick on a left click that neither started nor ended on UI or a gizmo, and did not drag.
     const ImGuiIO& io = ImGui::GetIO();
     const ImVec2 clipEnd(clipPosition.x + clipSize.x, clipPosition.y + clipSize.y);
-    const bool pointerFree = ImGui::IsMouseHoveringRect(clipPosition, clipEnd, false)
-        && !io.WantCaptureMouse && !Editor::capturesPointer();
+    const bool pointerFree =
+        ImGui::IsMouseHoveringRect(clipPosition, clipEnd, false) && !io.WantCaptureMouse && !Editor::capturesPointer();
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         state.pickPressValid = pointerFree;
     }
@@ -715,13 +706,13 @@ void Editor::handleUi(VulkanEngine* engine, Camera& camera)
     const auto& selectedBox = state.box;
     // Handles and the orientation pivot sit at the center of the object's box, not at its node origin.
     const glm::vec3 localPivot = selectedBox ? selectedBox->center : glm::vec3(0.f);
-    const glm::vec3 pivot = selected ? glm::vec3(selected->worldTransform * glm::vec4(localPivot, 1.f)) : glm::vec3(0.f);
-    Editor::drawOrientationWidget(camera, clipPosition, clipSize, pivot,
-        !state.transformGizmo.isUsing());
+    const glm::vec3 pivot =
+        selected ? glm::vec3(selected->worldTransform * glm::vec4(localPivot, 1.f)) : glm::vec3(0.f);
+    Editor::drawOrientationWidget(camera, clipPosition, clipSize, pivot, !state.transformGizmo.isUsing());
 
     if (selected && selectedBox) {
         drawSelectionOutline(*selected, *selectedBox, camera.getViewMatrix(), engine->sceneData.proj, *viewport,
-            clipPosition, clipSize);
+                             clipPosition, clipSize);
     }
 
     // Undo Vulkan's Y flip and reversed depth for ImGuizmo's screen convention.
@@ -729,15 +720,10 @@ void Editor::handleUi(VulkanEngine* engine, Camera& camera)
     gizmoProjection[1][1] *= -1.f;
     for (int column = 0; column < 4; ++column)
         gizmoProjection[column][2] = gizmoProjection[column][3] - gizmoProjection[column][2];
-    if (state.transformGizmo.draw(selected.get(), localPivot, camera.getViewMatrix(), gizmoProjection,
-            viewport->Pos, viewport->Size, clipPosition, clipSize,
-            !Editor::orientationWidgetCapturesMouse()))
+    if (state.transformGizmo.draw(selected.get(), localPivot, camera.getViewMatrix(), gizmoProjection, viewport->Pos,
+                                  viewport->Size, clipPosition, clipSize, !Editor::orientationWidgetCapturesMouse()))
         engine->markTransformsDirty(*selected);
     state.focusPrimaryPanes = false;
 }
 
-bool Editor::capturesPointer()
-{
-    return state.transformGizmo.capturesMouse() || orientationWidgetCapturesMouse();
-}
-
+bool Editor::capturesPointer() { return state.transformGizmo.capturesMouse() || orientationWidgetCapturesMouse(); }

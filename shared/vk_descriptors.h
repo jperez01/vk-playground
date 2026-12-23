@@ -6,18 +6,17 @@
 #include <span>
 
 struct DescriptorLayoutBuilder {
-
     std::vector<VkDescriptorSetLayoutBinding> bindings;
 
     void addBinding(uint32_t binding, VkDescriptorType type, uint32_t count = 1);
     void clear();
-    VkDescriptorSetLayout build(VkDevice device, VkShaderStageFlags shaderStages, void* pNext = nullptr, VkDescriptorSetLayoutCreateFlags flags = 0);
+    VkDescriptorSetLayout build(VkDevice device, VkShaderStageFlags shaderStages, void* pNext = nullptr,
+                                VkDescriptorSetLayoutCreateFlags flags = 0);
 };
 struct DescriptorAllocator {
-
-    struct PoolSizeRatio{
-		VkDescriptorType type;
-		float ratio;
+    struct PoolSizeRatio {
+        VkDescriptorType type;
+        float ratio;
     };
 
     VkDescriptorPool pool;
@@ -29,6 +28,6 @@ struct DescriptorAllocator {
 
 namespace vkutil {
 // Points `binding` of `set` at the first `range` bytes of `buffer` with the given descriptor type.
-void writeBuffer(VkDevice device, VkDescriptorSet set, uint32_t binding, VkDescriptorType type,
-    VkBuffer buffer, VkDeviceSize range = VK_WHOLE_SIZE);
-}
+void writeBuffer(VkDevice device, VkDescriptorSet set, uint32_t binding, VkDescriptorType type, VkBuffer buffer,
+                 VkDeviceSize range = VK_WHOLE_SIZE);
+}  // namespace vkutil

@@ -12,17 +12,17 @@
 
 // What a reader of the pyramid needs. A disabled pass gives a null view and mipCount 0.
 struct DepthPyramidBinding {
-    VkImageView view { VK_NULL_HANDLE }; // all mips, in `layout`
-    VkImageLayout layout { VK_IMAGE_LAYOUT_GENERAL };
-    VkExtent2D viewport {};
-    uint32_t mipCount { 0 };
+    VkImageView view{VK_NULL_HANDLE};  // all mips, in `layout`
+    VkImageLayout layout{VK_IMAGE_LAYOUT_GENERAL};
+    VkExtent2D viewport{};
+    uint32_t mipCount{0};
 };
 
 class DepthPyramidPass {
 public:
-    static constexpr uint32_t maxMips = 12;     // matches MaxPyramidMips in the shader
-    static constexpr uint32_t tileSize = 64;    // source texels per group axis in one pass
-    static constexpr uint32_t mipsPerPass = 6;  // log2(tileSize)
+    static constexpr uint32_t maxMips = 12;          // matches MaxPyramidMips in the shader
+    static constexpr uint32_t tileSize = 64;         // source texels per group axis in one pass
+    static constexpr uint32_t mipsPerPass = 6;       // log2(tileSize)
     static constexpr uint32_t maxPaddedAxis = 4096;  // one group of pass 2 covers mip 5 up to 64x64
 
     // Creates the compute pipeline. `pushDescriptor` is vkCmdPushDescriptorSetKHR.
@@ -37,9 +37,9 @@ public:
     // Discards the slot's old pyramid and moves it to GENERAL. Call once per frame, before any pass binds it.
     void prepare(VkCommandBuffer cmd, uint32_t slot);
 
-    // Builds the current slot's pyramid from `depth`, which must be in DEPTH_ATTACHMENT_OPTIMAL with the geometry pass's
-    // writes complete and hold `drawExtent` valid texels. Returns the depth image to DEPTH_ATTACHMENT_OPTIMAL for later
-    // depth testing. The pyramid stays in GENERAL; its consumer adds its own compute-write to read barrier.
+    // Builds the current slot's pyramid from `depth`, which must be in DEPTH_ATTACHMENT_OPTIMAL with the geometry
+    // pass's writes complete and hold `drawExtent` valid texels. Returns the depth image to DEPTH_ATTACHMENT_OPTIMAL
+    // for later depth testing. The pyramid stays in GENERAL; its consumer adds its own compute-write to read barrier.
     void record(VkCommandBuffer cmd, uint32_t slot, const AllocatedImage& depth, VkExtent2D drawExtent);
 
     DepthPyramidBinding binding(uint32_t slot, VkExtent2D drawExtent) const;
@@ -47,16 +47,16 @@ public:
 private:
     struct Target {
         AllocatedImage image;
-        std::array<VkImageView, maxMips> views {};  // one single-mip view per level
-        uint32_t mipCount { 0 };
+        std::array<VkImageView, maxMips> views{};  // one single-mip view per level
+        uint32_t mipCount{0};
     };
 
     void destroyTargets();
 
-    PFN_vkCmdPushDescriptorSetKHR pushDescriptor_ { nullptr };
-    std::array<Target, FRAME_OVERLAP> targets_ {};
-    bool enabled_ { false };
-    VkPipeline pipeline_ { VK_NULL_HANDLE };
-    VkPipelineLayout pipelineLayout_ { VK_NULL_HANDLE };
-    VkDescriptorSetLayout descriptorLayout_ { VK_NULL_HANDLE };
+    PFN_vkCmdPushDescriptorSetKHR pushDescriptor_{nullptr};
+    std::array<Target, FRAME_OVERLAP> targets_{};
+    bool enabled_{false};
+    VkPipeline pipeline_{VK_NULL_HANDLE};
+    VkPipelineLayout pipelineLayout_{VK_NULL_HANDLE};
+    VkDescriptorSetLayout descriptorLayout_{VK_NULL_HANDLE};
 };

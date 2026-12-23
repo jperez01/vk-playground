@@ -15,7 +15,7 @@
 enum class DdsBlockFormat { BC1, BC2, BC3, BC4, BC5, BC7 };
 
 struct DdsMip {
-    size_t offset; // from the start of the file bytes
+    size_t offset;  // from the start of the file bytes
     size_t size;
     uint32_t width;
     uint32_t height;
@@ -25,7 +25,7 @@ struct DdsInfo {
     DdsBlockFormat format;
     uint32_t width;
     uint32_t height;
-    std::vector<DdsMip> mips; // mips[0] is the full-resolution level
+    std::vector<DdsMip> mips;  // mips[0] is the full-resolution level
 };
 
 // Largest header: magic (4) + DDS_HEADER (124) + DDS_HEADER_DXT10 (20).

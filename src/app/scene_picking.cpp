@@ -10,8 +10,7 @@
 namespace Editor {
 
 Ray viewportRay(glm::vec2 mouse, glm::vec2 rectPosition, glm::vec2 rectSize, const glm::mat4& view,
-    const glm::mat4& projection)
-{
+                const glm::mat4& projection) {
     const glm::vec2 ndc = (mouse - rectPosition) / rectSize * 2.f - 1.f;
     const glm::mat4 inverseViewProjection = glm::inverse(projection * view);
     auto unproject = [&](float depth) {
@@ -20,11 +19,10 @@ Ray viewportRay(glm::vec2 mouse, glm::vec2 rectPosition, glm::vec2 rectSize, con
     };
     const glm::vec3 nearPoint = unproject(1.f);
     const glm::vec3 farPoint = unproject(0.f);
-    return { glm::vec3(glm::inverse(view)[3]), glm::normalize(farPoint - nearPoint) };
+    return {glm::vec3(glm::inverse(view)[3]), glm::normalize(farPoint - nearPoint)};
 }
 
-std::optional<float> intersectBox(const Ray& ray, const glm::mat4& world, const LocalBox& box)
-{
+std::optional<float> intersectBox(const Ray& ray, const glm::mat4& world, const LocalBox& box) {
     const glm::mat4 inverseWorld = glm::inverse(world);
     // Transforming the ray linearly keeps t the same in local and world space.
     const glm::vec3 origin = glm::vec3(inverseWorld * glm::vec4(ray.origin, 1.f));
@@ -50,13 +48,12 @@ std::optional<float> intersectBox(const Ray& ray, const glm::mat4& world, const 
     return enter;
 }
 
-const Node* pickNode(const GpuScene& scene, const Ray& ray)
-{
+const Node* pickNode(const GpuScene& scene, const Ray& ray) {
     const Node* best = nullptr;
     float bestDistance = std::numeric_limits<float>::infinity();
     for (const GpuSceneObject& object : scene.objects()) {
-        const auto distance = intersectBox(ray, object.node->worldTransform,
-            { object.bounds.origin, object.bounds.extents });
+        const auto distance =
+            intersectBox(ray, object.node->worldTransform, {object.bounds.origin, object.bounds.extents});
         if (distance && *distance < bestDistance) {
             bestDistance = *distance;
             best = object.node;
@@ -68,8 +65,7 @@ const Node* pickNode(const GpuScene& scene, const Ray& ray)
 namespace {
 
 // Grows [low, high] by the surfaces of `node`'s subtree; `toRoot` maps node space to the space of the box.
-void growBounds(const Node& node, const glm::mat4& toRoot, glm::vec3& low, glm::vec3& high)
-{
+void growBounds(const Node& node, const glm::mat4& toRoot, glm::vec3& low, glm::vec3& high) {
     if (const auto* meshNode = dynamic_cast<const MeshNode*>(&node); meshNode && meshNode->mesh) {
         for (const GeoSurface& surface : meshNode->mesh->surfaces) {
             const auto bounds = learning::computeWorldBounds(surface.bounds.origin, surface.bounds.extents, toRoot);
@@ -82,15 +78,14 @@ void growBounds(const Node& node, const glm::mat4& toRoot, glm::vec3& low, glm::
     }
 }
 
-} // namespace
+}  // namespace
 
-std::optional<LocalBox> nodeLocalBox(const Node& node)
-{
+std::optional<LocalBox> nodeLocalBox(const Node& node) {
     glm::vec3 low(std::numeric_limits<float>::infinity());
     glm::vec3 high(-std::numeric_limits<float>::infinity());
     growBounds(node, glm::mat4(1.f), low, high);
     if (low.x > high.x) return std::nullopt;
-    return LocalBox { (low + high) * 0.5f, (high - low) * 0.5f };
+    return LocalBox{(low + high) * 0.5f, (high - low) * 0.5f};
 }
 
-}
+}  // namespace Editor

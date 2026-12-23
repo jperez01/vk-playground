@@ -4,31 +4,29 @@
 #include "runtime_paths.h"
 #include <fstream>
 
-void PipelineBuilder::clear()
-{
+void PipelineBuilder::clear() {
     // clear all of the structs we need back to 0 with their correct stype
 
-    inputAssembly = { .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
+    inputAssembly = {.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
 
-    rasterizer = { .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO };
+    rasterizer = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
 
     colorBlendAttachment = {};
 
-    multisampling = { .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
+    multisampling = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
 
     pipelineLayout = {};
 
-    depthStencil = { .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
+    depthStencil = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
 
-    renderInfo = { .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO };
+    renderInfo = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
 
     depthOnly = false;
 
     shaderStages.clear();
 }
 
-VkPipeline PipelineBuilder::buildPipeline(VkDevice device)
-{
+VkPipeline PipelineBuilder::buildPipeline(VkDevice device) {
     // make viewport state from our stored viewport and scissor.
     // at the moment we wont support multiple viewports or scissors
     VkPipelineViewportStateCreateInfo viewportState = {};
@@ -50,13 +48,13 @@ VkPipeline PipelineBuilder::buildPipeline(VkDevice device)
     colorBlending.pAttachments = depthOnly ? nullptr : &colorBlendAttachment;
 
     // completely clear VertexInputStateCreateInfo, as we have no need for it
-    VkPipelineVertexInputStateCreateInfo _vertexInputInfo = { .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
-
+    VkPipelineVertexInputStateCreateInfo _vertexInputInfo = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
 
     // build the actual pipeline
     // we now use all of the info structs we have been writing into into this one
     // to create the pipeline
-    VkGraphicsPipelineCreateInfo pipelineInfo = { .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
+    VkGraphicsPipelineCreateInfo pipelineInfo = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
     // connect the renderInfo to the pNext extension mechanism
     pipelineInfo.pNext = &renderInfo;
 
@@ -71,17 +69,12 @@ VkPipeline PipelineBuilder::buildPipeline(VkDevice device)
     pipelineInfo.pDepthStencilState = &depthStencil;
     pipelineInfo.layout = pipelineLayout;
 
-    VkDynamicState state[] = {
-        VK_DYNAMIC_STATE_VIEWPORT,
-        VK_DYNAMIC_STATE_SCISSOR,
-        VK_DYNAMIC_STATE_CULL_MODE,
-        VK_DYNAMIC_STATE_FRONT_FACE,
-        VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE,
-        VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
-        VK_DYNAMIC_STATE_DEPTH_COMPARE_OP
-    };
+    VkDynamicState state[] = {VK_DYNAMIC_STATE_VIEWPORT,          VK_DYNAMIC_STATE_SCISSOR,
+                              VK_DYNAMIC_STATE_CULL_MODE,         VK_DYNAMIC_STATE_FRONT_FACE,
+                              VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE, VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
+                              VK_DYNAMIC_STATE_DEPTH_COMPARE_OP};
 
-    VkPipelineDynamicStateCreateInfo dynamicInfo = { .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
+    VkPipelineDynamicStateCreateInfo dynamicInfo = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
     dynamicInfo.pDynamicStates = &state[0];
     dynamicInfo.dynamicStateCount = 7;
 
@@ -89,47 +82,38 @@ VkPipeline PipelineBuilder::buildPipeline(VkDevice device)
     // its easy to error out on create graphics pipeline, so we handle it a bit
     // better than the common VK_CHECK case
     VkPipeline newPipeline;
-    if (vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo,
-            nullptr, &newPipeline)
-        != VK_SUCCESS) {
+    if (vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &newPipeline) != VK_SUCCESS) {
         fmt::println("failed to create pipeline");
-        return VK_NULL_HANDLE; // failed to create graphics pipeline
+        return VK_NULL_HANDLE;  // failed to create graphics pipeline
     } else {
         return newPipeline;
     }
 }
-void PipelineBuilder::setShaders(VkShaderModule vertexShader, VkShaderModule fragmentShader)
-{
+void PipelineBuilder::setShaders(VkShaderModule vertexShader, VkShaderModule fragmentShader) {
     shaderStages.clear();
 
-    shaderStages.push_back(
-        vkinit::pipelineShaderStageCreateInfo(VK_SHADER_STAGE_VERTEX_BIT, vertexShader));
+    shaderStages.push_back(vkinit::pipelineShaderStageCreateInfo(VK_SHADER_STAGE_VERTEX_BIT, vertexShader));
 
-    shaderStages.push_back(
-        vkinit::pipelineShaderStageCreateInfo(VK_SHADER_STAGE_FRAGMENT_BIT, fragmentShader));
+    shaderStages.push_back(vkinit::pipelineShaderStageCreateInfo(VK_SHADER_STAGE_FRAGMENT_BIT, fragmentShader));
 }
-void PipelineBuilder::setInputTopology(VkPrimitiveTopology topology)
-{
+void PipelineBuilder::setInputTopology(VkPrimitiveTopology topology) {
     inputAssembly.topology = topology;
     // we are not going to use primitive restart on the entire tutorial so leave
     // it on false
     inputAssembly.primitiveRestartEnable = VK_FALSE;
 }
 
-void PipelineBuilder::setPolygonMode(VkPolygonMode mode)
-{
+void PipelineBuilder::setPolygonMode(VkPolygonMode mode) {
     rasterizer.polygonMode = mode;
     rasterizer.lineWidth = 1.f;
 }
 
-void PipelineBuilder::setCullMode(VkCullModeFlags cullMode, VkFrontFace frontFace)
-{
+void PipelineBuilder::setCullMode(VkCullModeFlags cullMode, VkFrontFace frontFace) {
     rasterizer.cullMode = cullMode;
     rasterizer.frontFace = frontFace;
 }
 
-void PipelineBuilder::setMultisamplingNone()
-{
+void PipelineBuilder::setMultisamplingNone() {
     multisampling.sampleShadingEnable = VK_FALSE;
     // multisampling defaulted to no multisampling (1 sample per pixel)
     multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
@@ -140,17 +124,17 @@ void PipelineBuilder::setMultisamplingNone()
     multisampling.alphaToOneEnable = VK_FALSE;
 }
 
-void PipelineBuilder::disableBlending()
-{
+void PipelineBuilder::disableBlending() {
     // default write mask
-    colorBlendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    colorBlendAttachment.colorWriteMask =
+        VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
     // no blending
     colorBlendAttachment.blendEnable = VK_FALSE;
 }
 
-void PipelineBuilder::enableBlendingAlphaBlend()
-{
-    colorBlendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+void PipelineBuilder::enableBlendingAlphaBlend() {
+    colorBlendAttachment.colorWriteMask =
+        VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
     colorBlendAttachment.blendEnable = VK_TRUE;
     colorBlendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
     colorBlendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
@@ -160,28 +144,22 @@ void PipelineBuilder::enableBlendingAlphaBlend()
     colorBlendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
 }
 
-void PipelineBuilder::setColorAttachmentFormat(VkFormat format)
-{
+void PipelineBuilder::setColorAttachmentFormat(VkFormat format) {
     colorAttachmentformat = format;
     // connect the format to the renderInfo  structure
     renderInfo.colorAttachmentCount = 1;
     renderInfo.pColorAttachmentFormats = &colorAttachmentformat;
 }
 
-void PipelineBuilder::setDepthFormat(VkFormat format)
-{
-    renderInfo.depthAttachmentFormat = format;
-}
+void PipelineBuilder::setDepthFormat(VkFormat format) { renderInfo.depthAttachmentFormat = format; }
 
-void PipelineBuilder::setDepthOnly()
-{
+void PipelineBuilder::setDepthOnly() {
     depthOnly = true;
     renderInfo.colorAttachmentCount = 0;
     renderInfo.pColorAttachmentFormats = nullptr;
 }
 
-void PipelineBuilder::enableDepthTest(bool depthWriteEnable, VkCompareOp op)
-{
+void PipelineBuilder::enableDepthTest(bool depthWriteEnable, VkCompareOp op) {
     depthStencil.depthTestEnable = VK_TRUE;
     depthStencil.depthWriteEnable = depthWriteEnable;
     depthStencil.depthCompareOp = op;
@@ -193,10 +171,7 @@ void PipelineBuilder::enableDepthTest(bool depthWriteEnable, VkCompareOp op)
     depthStencil.maxDepthBounds = 1.f;
 }
 
-bool vkutil::loadShaderModule(const char* filePath,
-    VkDevice device,
-    VkShaderModule* outShaderModule)
-{
+bool vkutil::loadShaderModule(const char* filePath, VkDevice device, VkShaderModule* outShaderModule) {
     const auto finalPath = runtimePath(std::filesystem::path("spirv") / (std::string(filePath) + ".spv"));
     // open the file. With cursor at the end
     std::ifstream file(finalPath, std::ios::ate | std::ios::binary);
@@ -242,8 +217,7 @@ bool vkutil::loadShaderModule(const char* filePath,
     return true;
 }
 
-VkPipeline vkutil::createComputePipeline(VkDevice device, const char* shaderName, VkPipelineLayout layout)
-{
+VkPipeline vkutil::createComputePipeline(VkDevice device, const char* shaderName, VkPipelineLayout layout) {
     VkShaderModule shader;
     if (!loadShaderModule(shaderName, device, &shader)) {
         fmt::print("Error when loading the compute shader {}\n", shaderName);

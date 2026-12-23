@@ -7,7 +7,7 @@
 class PipelineBuilder {
 public:
     std::vector<VkPipelineShaderStageCreateInfo> shaderStages;
-   
+
     VkPipelineInputAssemblyStateCreateInfo inputAssembly;
     VkPipelineRasterizationStateCreateInfo rasterizer;
     VkPipelineColorBlendAttachmentState colorBlendAttachment;
@@ -16,9 +16,9 @@ public:
     VkPipelineDepthStencilStateCreateInfo depthStencil;
     VkPipelineRenderingCreateInfo renderInfo;
     VkFormat colorAttachmentformat;
-    bool depthOnly { false };
+    bool depthOnly{false};
 
-	PipelineBuilder(){ clear(); }
+    PipelineBuilder() { clear(); }
 
     void clear();
 
@@ -32,14 +32,15 @@ public:
     void enableBlendingAlphaBlend();
 
     void setColorAttachmentFormat(VkFormat format);
-	void setDepthFormat(VkFormat format);
-	void setDepthOnly(); // no color attachment: a depth-only pass
-    void enableDepthTest(bool depthWriteEnable,VkCompareOp op);
+    void setDepthFormat(VkFormat format);
+    void setDepthOnly();  // no color attachment: a depth-only pass
+    void enableDepthTest(bool depthWriteEnable, VkCompareOp op);
 };
 
 namespace vkutil {
 bool loadShaderModule(const char* filePath, VkDevice device, VkShaderModule* outShaderModule);
 
-// Loads `shaderName` from the SPIR-V directory and builds a compute pipeline with entry point "main". Aborts if the shader can't be loaded.
+// Loads `shaderName` from the SPIR-V directory and builds a compute pipeline with entry point "main". Aborts if the
+// shader can't be loaded.
 VkPipeline createComputePipeline(VkDevice device, const char* shaderName, VkPipelineLayout layout);
-}
+}  // namespace vkutil

@@ -6,8 +6,7 @@
 
 #include <cassert>
 
-UploadBatch::UploadBatch(UploadContext& context) : context(context), cmd(context.commandBuffer)
-{
+UploadBatch::UploadBatch(UploadContext& context) : context(context), cmd(context.commandBuffer) {
     assert(!context.batchOpen);
     context.batchOpen = true;
 
@@ -18,24 +17,25 @@ UploadBatch::UploadBatch(UploadContext& context) : context(context), cmd(context
     VK_CHECK(vkBeginCommandBuffer(cmd, &cmdBeginInfo));
 }
 
-UploadBatch::~UploadBatch()
-{
+UploadBatch::~UploadBatch() {
     if (!submitted) {
         submitAndWait();
     }
 }
 
-AllocatedImage UploadBatch::uploadImage(void* data, VkExtent3D size, VkFormat format, VkImageUsageFlags usage)
-{
+AllocatedImage UploadBatch::uploadImage(void* data, VkExtent3D size, VkFormat format, VkImageUsageFlags usage) {
     size_t data_size = size.depth * size.width * size.height * 4;
-    AllocatedBuffer uploadbuffer = vkutil::createBuffer(context.allocator, data_size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vkutil::HOST_WRITE_MAPPED);
+    AllocatedBuffer uploadbuffer =
+        vkutil::createBuffer(context.allocator, data_size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, vkutil::HOST_WRITE_MAPPED);
 
     memcpy(uploadbuffer.info.pMappedData, data, data_size);
     VK_CHECK(vmaFlushAllocation(context.allocator, uploadbuffer.allocation, 0, VK_WHOLE_SIZE));
 
-    AllocatedImage new_image = vkutil::createImage(context.device, context.allocator, size, format, usage | VK_IMAGE_USAGE_TRANSFER_DST_BIT, false);
+    AllocatedImage new_image = vkutil::createImage(context.device, context.allocator, size, format,
+                                                   usage | VK_IMAGE_USAGE_TRANSFER_DST_BIT, false);
 
-    vkutil::transitionImageForTransferDst(cmd, new_image.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    vkutil::transitionImageForTransferDst(cmd, new_image.image, VK_IMAGE_LAYOUT_UNDEFINED,
+                                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 
     VkBufferImageCopy copyRegion = {};
     copyRegion.bufferOffset = 0;
@@ -50,17 +50,16 @@ AllocatedImage UploadBatch::uploadImage(void* data, VkExtent3D size, VkFormat fo
 
     // copy the buffer into the image
     vkCmdCopyBufferToImage(cmd, uploadbuffer.buffer, new_image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
-        &copyRegion);
+                           &copyRegion);
 
     vkutil::transitionImageForShaderSampling(cmd, new_image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                                             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
     stagingBuffers.push_back(std::move(uploadbuffer));
     return new_image;
 }
 
-void UploadBatch::submitAndWait()
-{
+void UploadBatch::submitAndWait() {
     VK_CHECK(vkEndCommandBuffer(cmd));
 
     VkCommandBufferSubmitInfo cmdinfo = vkinit::commandBufferSubmitInfo(cmd);
