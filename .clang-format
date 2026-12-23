@@ -1,0 +1,9 @@
+# Run with clang-format 23, the version CI pins. Other major versions can format differently.
+BasedOnStyle: Google
+IndentWidth: 4
+AccessModifierOffset: -4
+ColumnLimit: 120
+DerivePointerAlignment: false
+PointerAlignment: Left
+# Include order can matter for Vulkan, SDL and Windows headers.
+SortIncludes: Never
