@@ -25,28 +25,29 @@ glm::mat4 Camera::getRotationMatrix() const
 
 void Camera::processSDLEvent(SDL_Event& e)
 {
-    if (e.type == SDL_KEYDOWN) {
-        if (e.key.keysym.sym == SDLK_w) { velocity.z = -1; }
-        if (e.key.keysym.sym == SDLK_s) { velocity.z = 1; }
-        if (e.key.keysym.sym == SDLK_a) { velocity.x = -1; }
-        if (e.key.keysym.sym == SDLK_d) { velocity.x = 1; }
-    }
-
-    if (e.type == SDL_KEYUP) {
-        if (e.key.keysym.sym == SDLK_w) { velocity.z = 0; }
-        if (e.key.keysym.sym == SDLK_s) { velocity.z = 0; }
-        if (e.key.keysym.sym == SDLK_a) { velocity.x = 0; }
-        if (e.key.keysym.sym == SDLK_d) { velocity.x = 0; }
+    if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) {
+        const bool held = e.type == SDL_KEYDOWN;
+        if (e.key.keysym.sym == SDLK_w) { forwardHeld = held; }
+        if (e.key.keysym.sym == SDLK_s) { backHeld = held; }
+        if (e.key.keysym.sym == SDLK_a) { leftHeld = held; }
+        if (e.key.keysym.sym == SDLK_d) { rightHeld = held; }
     }
 
     if (e.type == SDL_MOUSEMOTION) {
         yaw += (float)e.motion.xrel / 200.f;
-        pitch -= (float)e.motion.yrel / 200.f;
+        // Stop at straight up and down so the view never turns upside down.
+        pitch = glm::clamp(pitch - (float)e.motion.yrel / 200.f, -glm::half_pi<float>(), glm::half_pi<float>());
     }
+}
+
+void Camera::releaseKeys()
+{
+    forwardHeld = backHeld = leftHeld = rightHeld = false;
 }
 
 void Camera::update(float deltaSeconds)
 {
+    const glm::vec3 velocity(float(rightHeld) - float(leftHeld), 0.f, float(backHeld) - float(forwardHeld));
     const float lengthSquared = glm::dot(velocity, velocity);
     if (lengthSquared == 0.f) return;
     const glm::vec3 direction = lengthSquared > 1.f ? velocity / glm::sqrt(lengthSquared) : velocity;

@@ -60,6 +60,7 @@ Model::Model(const std::string& filePath) {
 
     Assimp::Importer importer;
     // FlipUVs: FBX/OBJ put v=0 at the bottom, Vulkan samples image row 0 (the top of the file) at v=0.
+    // SortByPType: splits mixed meshes, so each mesh holds one primitive type.
     unsigned int flags = aiProcess_Triangulate | aiProcess_GenNormals | aiProcess_JoinIdenticalVertices | aiProcess_SortByPType
         | aiProcess_FlipUVs;
     const aiScene* scene = importer.ReadFile(filePath, flags);
@@ -69,7 +70,7 @@ Model::Model(const std::string& filePath) {
         std::cerr << importer.GetErrorString() << std::endl;
         return;
     }
-    populateMeshBuffer(scene);
+    const auto meshIndices = populateMeshBuffer(scene);
     std::string extension = std::filesystem::path(filePath).extension().string();
     std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return (char)std::tolower(c); });
     const bool fbx = extension == ".fbx";
@@ -81,19 +82,29 @@ Model::Model(const std::string& filePath) {
     } else {
         unitsPerMeter = 1.f;
     }
-    const auto lightNodeWorlds = populateInstances(scene);
+    const auto lightNodeWorlds = populateInstances(scene, meshIndices);
     populateLights(scene, lightNodeWorlds, fbx);
     populateTextures(scene);
     loaded = true;
 }
 
-void Model::populateMeshBuffer(const aiScene* scene) {
-    meshes.resize(scene->mNumMeshes);
-    std::vector<unsigned int> ids(scene->mNumMeshes);
+std::vector<std::optional<uint32_t>> Model::populateMeshBuffer(const aiScene* scene) {
+    // The renderer draws triangles only. Assimp's own removal (AI_CONFIG_PP_SBP_REMOVE) fails the whole file,
+    // lights included, when no mesh survives it.
+    std::vector<std::optional<uint32_t>> meshIndices(scene->mNumMeshes);
+    std::vector<const aiMesh*> triangleMeshes;
+    for (unsigned int i = 0; i < scene->mNumMeshes; i++) {
+        if (!(scene->mMeshes[i]->mPrimitiveTypes & aiPrimitiveType_TRIANGLE)) continue;
+        meshIndices[i] = static_cast<uint32_t>(triangleMeshes.size());
+        triangleMeshes.push_back(scene->mMeshes[i]);
+    }
+
+    meshes.resize(triangleMeshes.size());
+    std::vector<unsigned int> ids(triangleMeshes.size());
     std::iota(ids.begin(), ids.end(), 0u);
 
     std::for_each(std::execution::par, ids.begin(), ids.end(), [&](unsigned int id) {
-        aiMesh* mesh = scene->mMeshes[id];
+        const aiMesh* mesh = triangleMeshes[id];
         Mesh& newMesh = meshes[id];
         newMesh.materialIndex = mesh->mMaterialIndex;
         newMesh.name = mesh->mName.C_Str();
@@ -133,15 +144,17 @@ void Model::populateMeshBuffer(const aiScene* scene) {
         newMesh.boundsMax = maxpos;
 
         for (unsigned int f = 0; f < mesh->mNumFaces; f++) {
-            aiFace& face = mesh->mFaces[f];
+            const aiFace& face = mesh->mFaces[f];
             for (unsigned int j = 0; j < face.mNumIndices; j++) {
                 newMesh.indices[f * 3 + j] = face.mIndices[j];
             }
         }
     });
+    return meshIndices;
 }
 
-std::unordered_map<std::string, glm::mat4> Model::populateInstances(const aiScene* scene) {
+std::unordered_map<std::string, glm::mat4> Model::populateInstances(const aiScene* scene,
+    const std::vector<std::optional<uint32_t>>& meshIndices) {
     std::unordered_map<std::string, glm::mat4> lightNodeWorlds;
     if (!scene->mRootNode) return lightNodeWorlds;
 
@@ -162,7 +175,7 @@ std::unordered_map<std::string, glm::mat4> Model::populateInstances(const aiScen
         const glm::mat4 world = parentWorld * toGlm(node->mTransformation);
         if (lightNames.contains(node->mName.C_Str())) lightNodeWorlds.try_emplace(node->mName.C_Str(), world);
         for (unsigned int i = 0; i < node->mNumMeshes; i++) {
-            instances.push_back({ node->mMeshes[i], world });
+            if (const auto meshIndex = meshIndices[node->mMeshes[i]]) instances.push_back({ *meshIndex, world });
         }
         for (unsigned int i = 0; i < node->mNumChildren; i++) {
             stack.push_back({ node->mChildren[i], world });

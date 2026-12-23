@@ -337,6 +337,7 @@ void AssetStreamer::onImported(ParseResult& result)
             }
             slot = engine->reserveGlobalTexture(placeholder, engine->defaultSamplerLinear);
             job.textureSlots[textureIndex].push_back({ slot, engine->defaultSamplerLinear });
+            scene->textureSlots.push_back(slot);
         }
         return slot;
     };

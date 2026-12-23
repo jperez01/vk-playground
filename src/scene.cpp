@@ -4,8 +4,8 @@
 void LoadedScene::clearAll()
 {
     if (owner) {
-        for (auto& [name, image] : images) {
-            owner->forgetGlobalTexture(image.imageView);
+        for (int slot : textureSlots) {
+            owner->releaseGlobalTexture(slot);
         }
     }
 }
