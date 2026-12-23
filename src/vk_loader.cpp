@@ -229,6 +229,8 @@ std::optional<SceneImport> importModel(const std::string& filePath)
 
         glm::vec3 emissive(0.f);
         bool gltf = false;
+        // Other formats have no alpha mode: a textured material cuts out mostly transparent texels.
+        float alphaCutoff = material.colorTexture >= 0 ? 0.5f : 0.f;
         if (i < model.materialInfo.size()) {
             const MaterialInfo& info = model.materialInfo[i];
             material.name = info.name;
@@ -236,9 +238,14 @@ std::optional<SceneImport> importModel(const std::string& filePath)
             gltf = info.gltf;
             constants.metal_rough_factors.z = info.normalScale;
             constants.metal_rough_factors.w = std::clamp(info.occlusionStrength, 0.f, 1.f);
+            if (gltf) {
+                alphaCutoff = info.alphaMode == AlphaMode::Mask ? info.alphaCutoff : 0.f;
+                if (info.alphaMode == AlphaMode::Blend) constants.flags |= MATERIAL_FLAG_ALPHA_BLEND;
+                if (info.twoSided) constants.flags |= MATERIAL_FLAG_TWO_SIDED;
+            }
             if (info.metalRough) {
                 // The file's factors replace the guesses above, and apply with or without maps.
-                constants.colorFactors = glm::vec4(info.metalRough->baseColor, 1.f);
+                constants.colorFactors = info.metalRough->baseColor;
                 constants.metal_rough_factors.x = info.metalRough->metallic;
                 constants.metal_rough_factors.y = info.metalRough->roughness;
                 constants.flags |= MATERIAL_FLAG_PBR_TEXTURES;
@@ -247,7 +254,7 @@ std::optional<SceneImport> importModel(const std::string& filePath)
         if (gltf) constants.flags |= MATERIAL_FLAG_GLTF_MAPS;
         // An emissive map with no emissive color (FBX often leaves it black) still has to show. In glTF black means off.
         if (!gltf && material.emissiveTexture >= 0 && glm::max(emissive.x, glm::max(emissive.y, emissive.z)) <= 0.f) emissive = glm::vec3(1.f);
-        constants.emissiveFactors = glm::vec4(emissive, 0.f);
+        constants.emissiveFactors = glm::vec4(emissive, alphaCutoff);
     }
 
     for (const MeshInstance& instance : model.instances) {

@@ -13,7 +13,9 @@ struct VertexOutput {
     [[vk::location(4)]] nointerpolation float4 outMetalRoughFactors; // metal_rough_factors
     [[vk::location(5)]] nointerpolation int4 outExtraTextureIDs; // x: emissive, y: metallic, z: roughness, w: occlusion (-1: none)
     [[vk::location(6)]] nointerpolation float3 outEmissive;
-    [[vk::location(7)]] float3 outColorFactor; // base color factor times vertex color
+    [[vk::location(7)]] float4 outColorFactor; // base color factor times vertex color
+    [[vk::location(8)]] nointerpolation float outAlphaCutoff;
+    [[vk::location(9)]] nointerpolation uint outMirrored; // the transform flips winding
     float4 gl_Position : SV_Position;
 };
 
@@ -36,7 +38,9 @@ VertexOutput vertexMain(uint gl_VertexIndex : SV_VertexID, uint objectIndex : SV
     output.outMetalRoughFactors = materialData.metal_rough_factors;
     output.outExtraTextureIDs = int4(materialData.emissiveTexID, materialData.metallicTexID, materialData.roughnessTexID, materialData.aoTexID);
     output.outEmissive = materialData.emissiveFactors.xyz;
-    output.outColorFactor = materialData.colorFactors.xyz * currentVertex.color.xyz;
+    output.outColorFactor = materialData.colorFactors * currentVertex.color;
+    output.outAlphaCutoff = materialData.emissiveFactors.w;
+    output.outMirrored = determinant((float3x3)object.worldMatrix) < 0.0f ? 1u : 0u;
 
     return output;
 }
@@ -238,10 +242,17 @@ float3 lightCountColor(uint count) {
 [shader("fragment")]
 void fragmentMain(
     VertexOutput input,
+    bool isFrontFace : SV_IsFrontFace,
     out float4 outFragColor : SV_Target0
 ) {
     float4 baseColor = globalTextures[input.outTextureIDs.x].Sample(input.outTexCoords);
-    baseColor.xyz *= input.outColorFactor;
+    baseColor *= input.outColorFactor;
+    // Cutoff 0 keeps every texel.
+    const bool cutOut = baseColor.w < input.outAlphaCutoff;
+    const float alpha = (input.outTextureIDs.w & MATERIAL_FLAG_ALPHA_BLEND) != 0 ? baseColor.w : 1.0f;
+    // A two-sided surface seen from behind is lit with its normal reversed.
+    const bool backFace = (input.outTextureIDs.w & MATERIAL_FLAG_TWO_SIDED) != 0 && isFrontFace == (input.outMirrored != 0);
+    const float facing = backFace ? -1.0f : 1.0f;
 
     if (sceneData.clusterDebugView != CLUSTER_VIEW_OFF) {
         uint index = pixelCluster(input);
@@ -249,7 +260,7 @@ void fragmentMain(
         uint shown = sceneData.clusterDebugView == CLUSTER_VIEW_TILES ? index % clustersPerSlice : index / clustersPerSlice;
         outFragColor = float4(clusterDebugColor(shown), 1.0f);
         if (sceneData.clusterDebugView == CLUSTER_VIEW_LIGHT_COUNT) outFragColor.xyz = lightCountColor(clusters[index].count);
-        if ((input.outTextureIDs.w & MATERIAL_FLAG_PBR_TEXTURES) != 0 && baseColor.w < 0.5f) discard;
+        if (cutOut) discard;
         return;
     }
 
@@ -260,12 +271,14 @@ void fragmentMain(
             if ((input.outTextureIDs.w & MATERIAL_FLAG_GLTF_MAPS) != 0) mapRG.y = 1.0f - mapRG.y;
             N = applyNormalMap(N, input.outWorldPos, input.outTexCoords, mapRG, input.outMetalRoughFactors.z);
         }
-        outFragColor = float4(shadePBR(input, baseColor.xyz, N) + materialEmissive(input), 1.0f);
-        // BaseColor alpha is opacity; the opaque pipeline has no blending, so cut out instead.
+        input.outNormal *= facing;
+        outFragColor = float4(shadePBR(input, baseColor.xyz, N * facing) + materialEmissive(input), alpha);
         // Discarding last keeps the derivatives above well defined.
-        if (baseColor.w < 0.5f) discard;
+        if (cutOut) discard;
         return;
     }
+
+    input.outNormal *= facing;
 
     float3 color = baseColor.xyz;
     float3 lightDir = -sceneData.sunlightDirection.xyz;
@@ -285,5 +298,6 @@ void fragmentMain(
         someColor += saturate(dot(L, Nl)) * color * radiance;
     }
 
-    outFragColor = float4(someColor + materialEmissive(input), 1.0f);
+    outFragColor = float4(someColor + materialEmissive(input), alpha);
+    if (cutOut) discard;
 }

@@ -105,8 +105,9 @@ enum class MaterialPass :uint8_t {
     Other
 };
 struct MaterialPipeline {
-	VkPipeline pipeline;
-	VkPipelineLayout layout;
+	VkPipeline pipeline {};
+	VkPipelineLayout layout {};
+	VkCullModeFlags cullMode {}; // dynamic state, set when the material's draws are bound
 };
 struct MaterialInstance {
     MaterialPipeline* pipeline;

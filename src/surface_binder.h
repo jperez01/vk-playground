@@ -1,5 +1,5 @@
-// SurfaceBinder: redundant-state filter for mesh draws. Binds pipeline, global descriptor set and index buffer
-// only when they change; the caller issues the draw. Viewport and scissor are set once per pass by the caller.
+// SurfaceBinder: redundant-state filter for mesh draws. Binds pipeline, cull mode, global descriptor set and index
+// buffer only when they change; the caller issues the draw. Viewport and scissor are set once per pass by the caller.
 
 #pragma once
 
@@ -15,6 +15,7 @@ struct SurfaceBinder {
         if (pipeline != lastPipeline) {
             lastPipeline = pipeline;
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->pipeline);
+            vkCmdSetCullMode(cmd, pipeline->cullMode);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->layout, 0, 1,
                 &globalDescriptor, 0, nullptr);
         }

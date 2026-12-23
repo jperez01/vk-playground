@@ -673,18 +673,16 @@ std::chrono::steady_clock::duration VulkanEngine::recordGpuCulling(VkCommandBuff
 
 namespace {
 
-// Dynamic state: opaque pass - back-face cull, depth test+write on
+// Dynamic state: opaque pass - depth test+write on. Cull mode follows the material (SurfaceBinder).
 void setOpaqueState(VkCommandBuffer cmd) {
-    vkCmdSetCullMode(cmd, VK_CULL_MODE_BACK_BIT);
     vkCmdSetFrontFace(cmd, VK_FRONT_FACE_COUNTER_CLOCKWISE);
     vkCmdSetDepthTestEnable(cmd, VK_TRUE);
     vkCmdSetDepthWriteEnable(cmd, VK_TRUE);
     vkCmdSetDepthCompareOp(cmd, VK_COMPARE_OP_GREATER_OR_EQUAL);
 }
 
-// Dynamic state: transparent pass - no cull, depth test on but writes off
+// Dynamic state: transparent pass - depth test on but writes off
 void setTransparentState(VkCommandBuffer cmd) {
-    vkCmdSetCullMode(cmd, VK_CULL_MODE_NONE);
     vkCmdSetFrontFace(cmd, VK_FRONT_FACE_COUNTER_CLOCKWISE);
     vkCmdSetDepthTestEnable(cmd, VK_TRUE);
     vkCmdSetDepthWriteEnable(cmd, VK_FALSE);
@@ -1433,9 +1431,6 @@ void MeshPipelines::buildPipelines(VulkanEngine* engine)
 	VkPipelineLayout newLayout;
 	VK_CHECK(vkCreatePipelineLayout(engine->device, &mesh_layout_info, nullptr, &newLayout));
 
-    opaquePipeline.layout = newLayout;
-    transparentPipeline.layout = newLayout;
-
 	// build the stage-create-info for both vertex and fragment stages. This lets
 	// the pipeline know the shader modules per stage
 	PipelineBuilder pipelineBuilder;
@@ -1461,12 +1456,16 @@ void MeshPipelines::buildPipelines(VulkanEngine* engine)
 	pipelineBuilder.pipelineLayout = newLayout;
 
 	// finally build the pipeline
-    opaquePipeline.pipeline = pipelineBuilder.buildPipeline(engine->device);
+    const VkPipeline opaquePipeline = pipelineBuilder.buildPipeline(engine->device);
 
-	// create the transparent variant (only blending differs; depth/cull are dynamic)
-	pipelineBuilder.enableBlendingAdditive();
+	// create the blended variant (only blending differs; depth/cull are dynamic)
+	pipelineBuilder.enableBlendingAlphaBlend();
+    const VkPipeline blendedPipeline = pipelineBuilder.buildPipeline(engine->device);
 
-	transparentPipeline.pipeline = pipelineBuilder.buildPipeline(engine->device);
+    opaque = { opaquePipeline, newLayout, VK_CULL_MODE_BACK_BIT };
+    opaqueTwoSided = { opaquePipeline, newLayout, VK_CULL_MODE_NONE };
+    blended = { blendedPipeline, newLayout, VK_CULL_MODE_BACK_BIT };
+    blendedTwoSided = { blendedPipeline, newLayout, VK_CULL_MODE_NONE };
 
 	vkDestroyShaderModule(engine->device, meshFragShader, nullptr);
 	vkDestroyShaderModule(engine->device, meshVertexShader, nullptr);
@@ -1511,26 +1510,11 @@ void VulkanEngine::handleImGui(Camera& camera) {
 
 void MeshPipelines::clearResources(VkDevice device)
 {
-	if (opaquePipeline.pipeline != VK_NULL_HANDLE) {
-		vkDestroyPipeline(device, opaquePipeline.pipeline, nullptr);
-		opaquePipeline.pipeline = VK_NULL_HANDLE;
-	}
-	if (transparentPipeline.pipeline != VK_NULL_HANDLE) {
-		vkDestroyPipeline(device, transparentPipeline.pipeline, nullptr);
-		transparentPipeline.pipeline = VK_NULL_HANDLE;
-	}
-
-	VkPipelineLayout layoutToDestroy = VK_NULL_HANDLE;
-	if (opaquePipeline.layout != VK_NULL_HANDLE) {
-		layoutToDestroy = opaquePipeline.layout;
-	} else if (transparentPipeline.layout != VK_NULL_HANDLE) {
-		layoutToDestroy = transparentPipeline.layout;
-	}
-	if (layoutToDestroy != VK_NULL_HANDLE) {
-		vkDestroyPipelineLayout(device, layoutToDestroy, nullptr);
-	}
-	opaquePipeline.layout = VK_NULL_HANDLE;
-	transparentPipeline.layout = VK_NULL_HANDLE;
+    // The two-sided variants and the layout are shared; destroy each handle once. Null handles are ignored.
+    vkDestroyPipeline(device, opaque.pipeline, nullptr);
+    vkDestroyPipeline(device, blended.pipeline, nullptr);
+    vkDestroyPipelineLayout(device, opaque.layout, nullptr);
+    *this = {};
 }
 
 void VulkanEngine::writeGlobalTexture(VkDescriptorSet set, int slot, VkImageView view, VkSampler sampler)
