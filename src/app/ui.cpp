@@ -48,7 +48,6 @@ struct FileEntry {
     std::string name;
     std::string format;
     std::weak_ptr<LoadedScene> scene;
-    std::unordered_map<const Node*, std::string> nodeNames;
 };
 
 struct StatsSnapshot {
@@ -73,6 +72,10 @@ struct EditorState {
     std::string pendingSelection;
     bool pickPressValid = false;
     std::weak_ptr<Node> selectedNode;
+    bool revealSelection = false; // open the tree down to the selection and scroll to it
+    // Box of the selected node's subtree. Moving the node itself leaves it valid: it is in the node's space.
+    std::weak_ptr<Node> boxNode;
+    std::optional<Editor::LocalBox> box;
     Editor::TransformGizmo transformGizmo;
     std::optional<StatsSnapshot> statsSnapshot;
 };
@@ -96,11 +99,7 @@ void syncFiles(const VulkanEngine& engine)
     state.files.clear();
     for (const auto& [path, scene] : engine.loadedScenes) {
         const std::filesystem::path source(path);
-        FileEntry file{path, source.filename().string(), source.extension().string(), scene, {}};
-        for (const auto& [name, node] : scene->nodes) {
-            file.nodeNames.try_emplace(node.get(), name);
-        }
-        state.files.push_back(std::move(file));
+        state.files.push_back({ path, source.filename().string(), source.extension().string(), scene });
     }
     std::sort(state.files.begin(), state.files.end(), [](const FileEntry& a, const FileEntry& b) {
         return a.path < b.path;
@@ -168,20 +167,34 @@ ImGuiID drawDockspace()
     return id;
 }
 
-const char* nodeName(const FileEntry& file, const Node& node)
+const char* nodeName(const Node& node)
 {
-    const auto it = file.nodeNames.find(&node);
-    return it == file.nodeNames.end() || it->second.empty() ? "(unnamed node)" : it->second.c_str();
+    return node.name.empty() ? "(unnamed node)" : node.name.c_str();
+}
+
+bool isAncestorOfSelection(const Node& node)
+{
+    const auto selected = state.selectedNode.lock();
+    if (!selected) return false;
+    for (auto parent = selected->parent.lock(); parent; parent = parent->parent.lock()) {
+        if (parent.get() == &node) return true;
+    }
+    return false;
 }
 
 void drawNode(const FileEntry& file, const std::shared_ptr<Node>& node)
 {
     ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
     if (node->children.empty()) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
-    if (state.selectedFile == file.path && state.selectedNode.lock() == node) {
+    // The file's root starts open.
+    if (node->parent.expired()) flags |= ImGuiTreeNodeFlags_DefaultOpen;
+    const bool selected = state.selectedFile == file.path && state.selectedNode.lock() == node;
+    if (selected) {
         flags |= ImGuiTreeNodeFlags_Selected;
     }
-    const bool open = ImGui::TreeNodeEx(node.get(), flags, "%s", nodeName(file, *node));
+    if (state.revealSelection && isAncestorOfSelection(*node)) ImGui::SetNextItemOpen(true);
+    const bool open = ImGui::TreeNodeEx(node.get(), flags, "%s", nodeName(*node));
+    if (selected && state.revealSelection) ImGui::SetScrollHereY();
     if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
         state.selectedFile = file.path;
         state.selectedNode = node;
@@ -204,6 +217,7 @@ void drawScene()
             const auto scene = file.scene.lock();
             if (!scene) continue;
             ImGui::PushID(file.path.c_str());
+            if (state.revealSelection && state.selectedFile == file.path) ImGui::SetNextItemOpen(true);
             const bool open = ImGui::TreeNodeEx("scene", ImGuiTreeNodeFlags_DefaultOpen |
                 ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth, "%s", file.name.c_str());
             if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
@@ -217,6 +231,7 @@ void drawScene()
             }
             ImGui::PopID();
         }
+        state.revealSelection = false;
     }
     ImGui::End();
 }
@@ -265,7 +280,7 @@ void drawFiles()
             ImGui::Text("Textures: %zu", scene->images.size());
             if (const auto node = state.selectedNode.lock()) {
                 ImGui::SeparatorText("Selected node");
-                ImGui::TextWrapped("%s", nodeName(file, *node));
+                ImGui::TextWrapped("%s", nodeName(*node));
                 ImGui::Text("Children: %zu", node->children.size());
                 drawMatrix("Local transform", node->localTransform);
                 drawMatrix("World transform", node->worldTransform);
@@ -414,7 +429,7 @@ void drawLights(VulkanEngine& engine)
         ImGui::DragFloat("Emissive scale", &engine.lighting.emissiveScale, 1.f, 0.f, 1e6f, "%.1f", ImGuiSliderFlags_Logarithmic);
         ImGui::Text("Uploaded %u of %u enabled (max %d)", engine.sceneData.lightCount, engine.stats.enabledLights, MAX_SCENE_LIGHTS);
 
-        const auto drawLight = [](SceneLight& light, size_t index) {
+        const auto drawLight = [](const LoadedScene& scene, SceneLight& light, size_t index) {
             const char* typeName = light.type == LightType::Directional ? "Directional"
                 : light.type == LightType::Point ? "Point" : "Spot";
             ImGui::PushID(static_cast<int>(index));
@@ -430,17 +445,24 @@ void drawLights(VulkanEngine& engine)
                     ImGui::SliderAngle("Outer cone", &light.outerConeAngle, 0.f, 90.f);
                     light.innerConeAngle = std::min(light.innerConeAngle, light.outerConeAngle);
                 }
-                if (light.type != LightType::Directional)
-                    ImGui::Text("Position %.1f %.1f %.1f", light.position.x, light.position.y, light.position.z);
-                if (light.type != LightType::Point) {
-                    // Edited as pitch (negative points down) and yaw around +Y, so the direction stays normalized.
-                    const glm::vec3 direction = glm::normalize(light.direction);
+                const glm::mat4 transform = scene.lightTransform(light);
+                if (light.type != LightType::Directional) {
+                    const glm::vec3 position(transform * glm::vec4(light.position, 1.f));
+                    ImGui::Text("Position %.1f %.1f %.1f", position.x, position.y, position.z);
+                }
+                // A node scaled to nothing has no direction to show or edit.
+                const glm::mat3 basis(transform);
+                const glm::vec3 worldDirection = basis * light.direction;
+                if (light.type != LightType::Point && glm::determinant(basis) != 0.f) {
+                    // Edited in world space as pitch (negative points down) and yaw around +Y.
+                    const glm::vec3 direction = glm::normalize(worldDirection);
                     float pitch = std::asin(std::clamp(direction.y, -1.f, 1.f));
                     float yaw = std::atan2(direction.z, direction.x);
                     const bool pitchChanged = ImGui::SliderAngle("Pitch", &pitch, -90.f, 90.f);
                     const bool yawChanged = ImGui::SliderAngle("Yaw", &yaw, -180.f, 180.f);
                     if (pitchChanged || yawChanged) {
-                        light.direction = glm::vec3(std::cos(pitch) * std::cos(yaw), std::sin(pitch), std::cos(pitch) * std::sin(yaw));
+                        light.direction = glm::normalize(glm::inverse(basis)
+                            * glm::vec3(std::cos(pitch) * std::cos(yaw), std::sin(pitch), std::cos(pitch) * std::sin(yaw)));
                     }
                 }
                 ImGui::TreePop();
@@ -462,11 +484,11 @@ void drawLights(VulkanEngine& engine)
                         emissiveCount++;
                         continue;
                     }
-                    drawLight(scene->lights[i], i);
+                    drawLight(*scene, scene->lights[i], i);
                 }
                 if (emissiveCount > 0 && ImGui::TreeNode("emissive", "Emissive lights (%zu)", emissiveCount)) {
                     for (size_t i = 0; i < scene->lights.size(); i++) {
-                        if (scene->lights[i].emissive) drawLight(scene->lights[i], i);
+                        if (scene->lights[i].emissive) drawLight(*scene, scene->lights[i], i);
                     }
                     ImGui::TreePop();
                 }
@@ -492,10 +514,11 @@ void pickNodeAtMouse(VulkanEngine& engine, const glm::mat4& view, const ImGuiVie
         return;
     }
     for (const auto& [path, loaded] : engine.loadedScenes) {
-        for (const auto& [name, node] : loaded->nodes) {
+        for (const auto& node : loaded->nodes) {
             if (node.get() == hit) {
                 state.selectedFile = path;
                 state.selectedNode = node;
+                state.revealSelection = true;
                 return;
             }
         }
@@ -686,7 +709,11 @@ void Editor::handleUi(VulkanEngine* engine, Camera& camera)
     }
 
     const auto selected = state.selectedNode.lock();
-    const auto selectedBox = selected ? Editor::nodeLocalBox(*selected) : std::nullopt;
+    if (selected != state.boxNode.lock()) {
+        state.boxNode = selected;
+        state.box = selected ? Editor::nodeLocalBox(*selected) : std::nullopt;
+    }
+    const auto& selectedBox = state.box;
     // Handles and the orientation pivot sit at the center of the object's box, not at its node origin.
     const glm::vec3 localPivot = selectedBox ? selectedBox->center : glm::vec3(0.f);
     const glm::vec3 pivot = selected ? glm::vec3(selected->worldTransform * glm::vec4(localPivot, 1.f)) : glm::vec3(0.f);

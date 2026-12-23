@@ -18,12 +18,13 @@ struct Bounds {
 
 enum class LightType : uint8_t { Directional = LIGHT_TYPE_DIRECTIONAL, Point = LIGHT_TYPE_POINT, Spot = LIGHT_TYPE_SPOT };
 
-// An analytic light in world space, as imported. Not attached to a node: editing node transforms does not move it.
+// An analytic light, placed relative to a node so that it moves with it (see LoadedScene::lightTransform).
 struct SceneLight {
     std::string name;
     LightType type { LightType::Point };
-    glm::vec3 position { 0.f };             // world units; unused for Directional
-    glm::vec3 direction { 0.f, -1.f, 0.f }; // world space, normalized, direction the light travels; unused for Point
+    int32_t node { -1 };                    // index into LoadedScene::nodes; -1: placed in world space
+    glm::vec3 position { 0.f };             // in the node's space; unused for Directional
+    glm::vec3 direction { 0.f, -1.f, 0.f }; // in the node's space, direction the light travels; unused for Point
     glm::vec3 color { 1.f };                // linear, largest component 1
     float intensity { 1.f };                // file units: Directional = irradiance scale, Point/Spot = intensity at 1 meter
     float range { 20.f };                   // meters; Point/Spot contribute nothing beyond it
@@ -55,18 +56,19 @@ struct MeshAsset {
 // the scene node can hold children and will also keep a transform to propagate
 // to them
 struct Node {
+    std::string name; // from the file; may be empty or repeat
 
     // parent pointer must be a weak pointer to avoid circular dependencies
     std::weak_ptr<Node> parent;
     std::vector<std::shared_ptr<Node>> children;
 
-    glm::mat4 localTransform;
-    glm::mat4 worldTransform;
+    glm::mat4 localTransform { 1.f };
+    glm::mat4 worldTransform { 1.f };
 
     void refreshTransform(const glm::mat4& parentMatrix)
     {
         worldTransform = parentMatrix * localTransform;
-        for (auto c : children) {
+        for (const auto& c : children) {
             c->refreshTransform(worldTransform);
         }
     }
@@ -89,7 +91,7 @@ struct LoadedScene {
 
     // storage for all the data on a given gltf file
     std::unordered_map<std::string, std::shared_ptr<MeshAsset>> meshes;
-    std::unordered_map<std::string, std::shared_ptr<Node>> nodes;
+    std::vector<std::shared_ptr<Node>> nodes; // every node; parents come before their children
     std::unordered_map<std::string, AllocatedImage> images;
     std::unordered_map<std::string, std::shared_ptr<GLTFMaterial>> materials;
 
@@ -99,6 +101,12 @@ struct LoadedScene {
     AllocatedBuffer materialDataBuffer;
 
     std::vector<int> textureSlots; // global texture slots this scene owns
+
+    // The transform that places `light` in the world.
+    glm::mat4 lightTransform(const SceneLight& light) const
+    {
+        return light.node < 0 ? glm::mat4(1.f) : nodes[light.node]->worldTransform;
+    }
 
     ~LoadedScene() { clearAll(); };
 

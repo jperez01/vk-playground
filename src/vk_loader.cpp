@@ -41,6 +41,7 @@ std::vector<SceneLight> generateEmissiveLights(const Model& model, const SceneIm
         glm::vec3 weightedPosition { 0.f };
         glm::vec3 power { 0.f }; // emitted intensity per color channel, in file (meter) units
         float weight { 0.f };
+        int32_t node { -1 }; // nearest common ancestor of the nodes that feed it
     };
     std::unordered_map<uint64_t, Cluster> clusters;
     const float unitsPerMeter = model.unitsPerMeter;
@@ -48,17 +49,28 @@ std::vector<SceneLight> generateEmissiveLights(const Model& model, const SceneIm
     const float areaToSquareMeters = 1.f / (unitsPerMeter * unitsPerMeter);
     size_t emissiveSurfaces = 0;
 
-    for (const InstanceImport& instance : import.instances) {
-        for (const SurfaceImport& surface : import.meshes[instance.mesh].surfaces) {
+    // Parents have lower indices than their children, so the higher of two indices is the one to move up.
+    auto commonAncestor = [&](int32_t a, int32_t b) {
+        while (a != b) {
+            if (a > b) a = import.nodes[a].parent;
+            else b = import.nodes[b].parent;
+        }
+        return a;
+    };
+
+    for (size_t n = 0; n < import.nodes.size(); n++) {
+        const NodeImport& node = import.nodes[n];
+        if (node.mesh < 0) continue;
+        for (const SurfaceImport& surface : import.meshes[node.mesh].surfaces) {
             const glm::vec3 radiance = materialRadiance[surface.material];
             if (glm::max(radiance.x, glm::max(radiance.y, radiance.z)) <= 0.f) continue;
 
             double area = 0.0;
             glm::dvec3 centroid(0.0);
             for (uint32_t i = 0; i + 2 < surface.count; i += 3) {
-                const glm::vec3 p0(instance.worldTransform * glm::vec4(import.vertices[import.indices[surface.startIndex + i]].position, 1.f));
-                const glm::vec3 p1(instance.worldTransform * glm::vec4(import.vertices[import.indices[surface.startIndex + i + 1]].position, 1.f));
-                const glm::vec3 p2(instance.worldTransform * glm::vec4(import.vertices[import.indices[surface.startIndex + i + 2]].position, 1.f));
+                const glm::vec3 p0(node.world * glm::vec4(import.vertices[import.indices[surface.startIndex + i]].position, 1.f));
+                const glm::vec3 p1(node.world * glm::vec4(import.vertices[import.indices[surface.startIndex + i + 1]].position, 1.f));
+                const glm::vec3 p2(node.world * glm::vec4(import.vertices[import.indices[surface.startIndex + i + 2]].position, 1.f));
                 const double triangleArea = 0.5 * glm::length(glm::cross(p1 - p0, p2 - p0));
                 area += triangleArea;
                 centroid += triangleArea * glm::dvec3((p0 + p1 + p2) / 3.f);
@@ -73,6 +85,8 @@ std::vector<SceneLight> generateEmissiveLights(const Model& model, const SceneIm
             const glm::ivec3 cell(glm::floor(position / cellSize));
             const uint64_t key = (uint64_t(cell.x) & 0x1FFFFF) | ((uint64_t(cell.y) & 0x1FFFFF) << 21) | ((uint64_t(cell.z) & 0x1FFFFF) << 42);
             Cluster& cluster = clusters[key];
+            cluster.node = cluster.weight > 0.f ? commonAncestor(cluster.node, static_cast<int32_t>(n))
+                : static_cast<int32_t>(n);
             cluster.weightedPosition += position * weight;
             cluster.power += power;
             cluster.weight += weight;
@@ -93,6 +107,12 @@ std::vector<SceneLight> generateEmissiveLights(const Model& model, const SceneIm
         light.name = "Emissive " + std::to_string(i);
         light.type = LightType::Point;
         light.position = cluster.weightedPosition / cluster.weight;
+        // Stored relative to the node; a node that cannot be inverted leaves the light in world space.
+        const glm::mat4& world = import.nodes[cluster.node].world;
+        if (std::abs(glm::determinant(glm::dmat4(world))) > 0.0) {
+            light.node = cluster.node;
+            light.position = glm::vec3(glm::inverse(world) * glm::vec4(light.position, 1.f));
+        }
         light.intensity = glm::max(cluster.power.x, glm::max(cluster.power.y, cluster.power.z));
         light.color = cluster.power / light.intensity;
         light.range = kEmissiveLightRangeMeters;
@@ -257,10 +277,7 @@ std::optional<SceneImport> importModel(const std::string& filePath)
         constants.emissiveFactors = glm::vec4(emissive, alphaCutoff);
     }
 
-    for (const MeshInstance& instance : model.instances) {
-        if (instance.meshIndex >= import.meshes.size()) continue;
-        import.instances.push_back({ instance.meshIndex, instance.worldTransform });
-    }
+    import.nodes = std::move(model.nodes);
 
     import.lights = std::move(model.lights);
     import.unitsPerMeter = model.unitsPerMeter;

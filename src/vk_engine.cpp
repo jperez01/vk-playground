@@ -717,7 +717,8 @@ void recordGuidesAndTransparent(VkCommandBuffer cmd, SurfaceBinder& binder, VkDe
 }
 
 
-GPULight toGpuLight(const SceneLight& light, float unitsPerMeter, const LightingSettings& settings)
+// `transform` places the light in the world (LoadedScene::lightTransform).
+GPULight toGpuLight(const SceneLight& light, const glm::mat4& transform, float unitsPerMeter, const LightingSettings& settings)
 {
     // Intensity is defined per meter^2; shader distances are world units.
     const bool directional = light.type == LightType::Directional;
@@ -726,8 +727,9 @@ GPULight toGpuLight(const SceneLight& light, float unitsPerMeter, const Lighting
         : directional ? settings.directionalScale : settings.punctualScale;
     GPULight out {};
     out.color = light.color * light.intensity * importedScale * radiusScale;
-    out.position = light.position;
-    out.direction = glm::normalize(light.direction);
+    out.position = glm::vec3(transform * glm::vec4(light.position, 1.f));
+    const glm::vec3 direction = glm::mat3(transform) * light.direction;
+    out.direction = glm::dot(direction, direction) > 0.f ? glm::normalize(direction) : glm::vec3(0.f, -1.f, 0.f);
     out.type = static_cast<uint32_t>(light.type);
     out.range = std::max(light.range, 0.01f) * unitsPerMeter;
     if (light.type == LightType::Spot) {
@@ -757,7 +759,7 @@ void VulkanEngine::gatherLights()
             if (light.type == LightType::Directional && uploadedLights.firstDirectional < 0) {
                 uploadedLights.firstDirectional = static_cast<int>(uploadedLights.lights.size());
             }
-            uploadedLights.lights.push_back(toGpuLight(light, scene->unitsPerMeter, lighting));
+            uploadedLights.lights.push_back(toGpuLight(light, scene->lightTransform(light), scene->unitsPerMeter, lighting));
         }
     }
     stats.enabledLights = enabled;

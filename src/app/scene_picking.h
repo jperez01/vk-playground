@@ -34,7 +34,7 @@ std::optional<float> intersectBox(const Ray& ray, const glm::mat4& world, const 
 // The mesh node whose box the ray enters first, or nullptr.
 const Node* pickNode(const GpuScene& scene, const Ray& ray);
 
-// Union of a mesh node's surface bounds; nothing for nodes without geometry.
+// Box around the surfaces of `node` and its descendants, in `node`'s space; nothing when there is no geometry.
 std::optional<LocalBox> nodeLocalBox(const Node& node);
 
 }

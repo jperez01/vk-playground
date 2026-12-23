@@ -65,17 +65,31 @@ const Node* pickNode(const GpuScene& scene, const Ray& ray)
     return best;
 }
 
+namespace {
+
+// Grows [low, high] by the surfaces of `node`'s subtree; `toRoot` maps node space to the space of the box.
+void growBounds(const Node& node, const glm::mat4& toRoot, glm::vec3& low, glm::vec3& high)
+{
+    if (const auto* meshNode = dynamic_cast<const MeshNode*>(&node); meshNode && meshNode->mesh) {
+        for (const GeoSurface& surface : meshNode->mesh->surfaces) {
+            const auto bounds = learning::computeWorldBounds(surface.bounds.origin, surface.bounds.extents, toRoot);
+            low = glm::min(low, bounds.center - bounds.halfExtents);
+            high = glm::max(high, bounds.center + bounds.halfExtents);
+        }
+    }
+    for (const auto& child : node.children) {
+        growBounds(*child, toRoot * child->localTransform, low, high);
+    }
+}
+
+} // namespace
+
 std::optional<LocalBox> nodeLocalBox(const Node& node)
 {
-    const auto* meshNode = dynamic_cast<const MeshNode*>(&node);
-    if (!meshNode || !meshNode->mesh || meshNode->mesh->surfaces.empty()) return std::nullopt;
-
     glm::vec3 low(std::numeric_limits<float>::infinity());
     glm::vec3 high(-std::numeric_limits<float>::infinity());
-    for (const GeoSurface& surface : meshNode->mesh->surfaces) {
-        low = glm::min(low, surface.bounds.origin - surface.bounds.extents);
-        high = glm::max(high, surface.bounds.origin + surface.bounds.extents);
-    }
+    growBounds(node, glm::mat4(1.f), low, high);
+    if (low.x > high.x) return std::nullopt;
     return LocalBox { (low + high) * 0.5f, (high - low) * 0.5f };
 }
 
