@@ -73,8 +73,14 @@ Model::Model(const std::string& filePath) {
     std::string extension = std::filesystem::path(filePath).extension().string();
     std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return (char)std::tolower(c); });
     const bool fbx = extension == ".fbx";
-    // Assimp scales the FBX root by UnitScaleFactor, which always yields centimeters.
-    unitsPerMeter = fbx ? 100.f : 1.f;
+    if (fbx) {
+        // Assimp leaves FBX coordinates in file units; UnitScaleFactor is centimeters per unit.
+        float centimetersPerUnit = 1.f;
+        if (scene->mMetaData) scene->mMetaData->Get("UnitScaleFactor", centimetersPerUnit);
+        unitsPerMeter = 100.f / centimetersPerUnit;
+    } else {
+        unitsPerMeter = 1.f;
+    }
     const auto lightNodeWorlds = populateInstances(scene);
     populateLights(scene, lightNodeWorlds, fbx);
     populateTextures(scene);
