@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <deque>
 #include <map>
 #include <utility>
 #include <string>
@@ -178,13 +179,19 @@ public:
     std::vector<bool> swapchainPresentPending;
 
     uint32_t globalTextureCount{ 0 };
-    std::map<std::pair<VkImageView, VkSampler>, int> globalTextureSlots;
+    std::map<std::pair<VkImageView, VkSampler>, int> globalTextureSlots; // slots shared through addGlobalTexture
+    struct FreeTextureSlot {
+        uint64_t retireValue; // timeline value after which no submit samples the slot
+        int slot;
+    };
+    std::deque<FreeTextureSlot> freeTextureSlots;
     int addGlobalTexture(VkImageView view, VkSampler sampler);
-    // Takes a fresh slot (no dedup) bound to `placeholder` in every frame set; retargetGlobalTexture swaps it later.
+    // Takes an unused slot (no dedup) bound to `placeholder` in every frame set; retargetGlobalTexture swaps it later.
     int reserveGlobalTexture(VkImageView placeholder, VkSampler sampler);
     // Call only while recording the current frame. Rewrites this frame's set now and the others when their frame begins.
     void retargetGlobalTexture(int slot, VkImageView view, VkSampler sampler);
-    void forgetGlobalTexture(VkImageView view);
+    // Returns a reserved slot for reuse once the GPU has finished with it.
+    void releaseGlobalTexture(int slot);
 
 
     VmaAllocator allocator; // vma lib allocator

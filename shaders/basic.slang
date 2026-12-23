@@ -264,7 +264,7 @@ void fragmentMain(
 
     float3 color = baseColor.xyz;
     float3 lightDir = -sceneData.sunlightDirection.xyz;
-    float multiplier = dot(lightDir, normalize(input.outNormal));
+    float multiplier = max(dot(lightDir, normalize(input.outNormal)), 0.0f);
 
     float3 Nl = normalize(input.outNormal);
     float3 someColor = multiplier * color * sceneData.sunlightColor.xyz * lightVisibility(-1, input.outWorldPos, Nl, normalize(lightDir));

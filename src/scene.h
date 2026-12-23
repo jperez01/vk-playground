@@ -98,6 +98,8 @@ struct LoadedScene {
 
     AllocatedBuffer materialDataBuffer;
 
+    std::vector<int> textureSlots; // global texture slots this scene owns
+
     ~LoadedScene() { clearAll(); };
 
 private:
