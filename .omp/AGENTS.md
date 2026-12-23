@@ -20,6 +20,11 @@ Windows C++20 / Vulkan 1.3 renderer using SDL2, Dear ImGui, Slang shaders, and C
 - **Runtime checks are opt-in.** Never launch `demo.exe`, run `scripts/renderer-smoke.ps1`, interact with the renderer window, or use the `renderer-check` skill unless the user explicitly asks for a runtime/Debug/validation check in that request. This overrides the generic "exercise the changed path" rule. Verify with the build only (`cmake --build ... --target demo`) and state that runtime, visual, and validation checks were not run. When asked, follow `.omp/skills/renderer-check/SKILL.md`: build success alone is not runtime or validation proof. No command-line frame limit or automatic exit is implemented; close the window normally to exercise cleanup.
 - `scripts/renderer-smoke.ps1 -Profile Debug` is an optional window-lifecycle test, not the default renderer check. It writes logs, screenshots, and a report to a fresh evidence directory and preserves saved ImGui settings.
 
+## Tests
+
+- `tests/` holds CPU-only doctest cases, linked against the `scene_cpu` library. Build `unit_tests` and run `ctest --test-dir cmake-build-debug --output-on-failure`. This is not a runtime renderer check, so it needs no opt-in.
+- When you change code that `tests/` covers, run them. Follow `docs/TESTING_PLAN.md` for what to test where.
+
 ## Tools and boundaries
 
 - Native clangd uses the RelWithDebInfo compilation database through `.omp/lsp.json`. Use it for symbol navigation/references; Debug validation still requires a Debug executable.

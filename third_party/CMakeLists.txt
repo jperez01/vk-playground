@@ -66,3 +66,7 @@ target_include_directories(imviewguizmo INTERFACE ImViewGuizmo)
 target_link_libraries(imviewguizmo INTERFACE imgui glm)
 
 target_include_directories(stb_image INTERFACE stb_image)
+
+# doctest 2.5.3, used by tests/ only.
+add_library(doctest INTERFACE)
+target_include_directories(doctest INTERFACE doctest)

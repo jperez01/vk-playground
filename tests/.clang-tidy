@@ -1,0 +1,5 @@
+# clang-tidy does not know that doctest's REQUIRE stops a test, and an uncaught exception already fails the run.
+InheritParentConfig: true
+Checks: >
+  -bugprone-exception-escape,
+  -bugprone-unchecked-optional-access

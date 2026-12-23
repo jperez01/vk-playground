@@ -1,3 +1,22 @@
+find_package(assimp CONFIG REQUIRED)
+find_package(Taskflow CONFIG REQUIRED)
+find_package(nfd CONFIG REQUIRED)
+
+# Scene code that makes no Vulkan calls. demo and unit_tests share it.
+add_library(scene_cpu STATIC
+  vk_loader.h
+  vk_loader.cpp
+  scene_import.h
+  model/model.cpp
+  model/model.h
+  model/dds.cpp
+  model/dds.h
+  app/scene_picking.cpp
+  app/scene_picking.h
+)
+target_compile_features(scene_cpu PUBLIC cxx_std_20)
+target_include_directories(scene_cpu PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(scene_cpu PUBLIC vkguide_shared rendering_math PRIVATE assimp::assimp)
 
 # Add source to this project's executable.
 add_executable (demo
@@ -28,38 +47,24 @@ add_executable (demo
   cluster_cull_pass.cpp
   asset_streamer.cpp
   asset_streamer.h
-  scene_import.h
-
-  vk_loader.h
-  vk_loader.cpp
   scene.h
   scene.cpp
-  model/model.cpp
-  model/dds.cpp
-  model/dds.h
-  model/model.h
         app/application.cpp
         app/application.h
         app/ui.cpp
         app/ui.h
         app/transform_gizmo.cpp
         app/transform_gizmo.h
-        app/scene_picking.cpp
-        app/scene_picking.h
         app/orientation_widget.cpp
         app/orientation_widget.h
 )
-
-find_package(assimp CONFIG REQUIRED)
-find_package(Taskflow CONFIG REQUIRED)
-find_package(nfd CONFIG REQUIRED)
 
 set_property(TARGET demo PROPERTY CXX_STANDARD 20)
 set_property(TARGET demo PROPERTY VS_DEBUGGER_WORKING_DIRECTORY $<TARGET_FILE_DIR:demo>)
 
 target_include_directories(demo PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 
-target_link_libraries(demo vkguide_shared rendering_math vkbootstrap imgui imguizmo imviewguizmo assimp::assimp nfd::nfd Taskflow::Taskflow)
+target_link_libraries(demo scene_cpu vkguide_shared rendering_math vkbootstrap imgui imguizmo imviewguizmo nfd::nfd Taskflow::Taskflow)
 add_dependencies(demo RuntimeResources)
 
 add_custom_command(TARGET demo POST_BUILD
