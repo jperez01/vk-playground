@@ -39,7 +39,15 @@ struct TextureRef {
     uint32_t width { 0 }, height { 0 };
 };
 
+struct MetalRoughFactors {
+    glm::vec3 baseColor { 1.f }; // linear
+    float metallic { 1.f };
+    float roughness { 1.f };
+};
+
 struct MaterialInfo {
+    bool gltf { false };                         // maps follow the glTF conventions
+    std::optional<MetalRoughFactors> metalRough; // glTF metallic-roughness materials only
     std::vector<uint32_t> textureIndices;
     std::vector<std::string> textureFileTypes;
     glm::vec3 emissive { 0.f }; // linear emitted radiance color; zero when the file has none
@@ -66,7 +74,7 @@ private:
     std::unordered_map<std::string, glm::mat4> populateInstances(const aiScene* scene,
         const std::vector<std::optional<uint32_t>>& meshIndices);
     void populateLights(const aiScene* scene, const std::unordered_map<std::string, glm::mat4>& lightNodeWorlds, bool fbx);
-    void populateTextures(const aiScene* scene);
+    void populateTextures(const aiScene* scene, bool gltf);
 
     std::string resolveTexturePath(const std::string& assimpPath) const;
     std::vector<uint32_t> loadMaterialTextures(const aiScene *scene, const aiMaterial *material, aiTextureType type);

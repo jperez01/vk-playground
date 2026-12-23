@@ -12,6 +12,7 @@
 #include <execution>
 #include <unordered_set>
 #include <numeric>
+#include <assimp/GltfMaterial.h>
 #include <assimp/Importer.hpp>
 #include <assimp/metadata.h>
 #include <assimp/postprocess.h>
@@ -84,7 +85,7 @@ Model::Model(const std::string& filePath) {
     }
     const auto lightNodeWorlds = populateInstances(scene, meshIndices);
     populateLights(scene, lightNodeWorlds, fbx);
-    populateTextures(scene);
+    populateTextures(scene, extension == ".gltf" || extension == ".glb");
     loaded = true;
 }
 
@@ -229,7 +230,7 @@ void Model::populateLights(const aiScene* scene, const std::unordered_map<std::s
     }
 }
 
-void Model::populateTextures(const aiScene *scene) {
+void Model::populateTextures(const aiScene *scene, bool gltf) {
     materialInfo.reserve(scene->mNumMaterials);
 
     // FBX "NormalMap" lands in NORMALS, "Bump" in HEIGHT; both are used as the normal map slot.
@@ -245,14 +246,41 @@ void Model::populateTextures(const aiScene *scene) {
         {aiTextureType_AMBIENT_OCCLUSION, "texture_ao"},
         {aiTextureType_EMISSIVE, "texture_emissive"}
     };
+    // Assimp also lists a glTF packed metal/roughness map as metalness and roughness, and puts specular extension maps
+    // in SPECULAR. Only the packed map belongs in the metal/roughness slot.
+    if (gltf) {
+        textureTypes = {
+            {aiTextureType_DIFFUSE, "texture_diffuse"},
+            {aiTextureType_UNKNOWN, "texture_specular"},
+            {aiTextureType_NORMALS, "texture_normal"},
+            {aiTextureType_LIGHTMAP, "texture_ao"},
+            {aiTextureType_EMISSIVE, "texture_emissive"}
+        };
+    }
 
     for (unsigned int i = 0; i < scene->mNumMaterials; i++) {
         aiMaterial* material = scene->mMaterials[i];
         MaterialInfo info;
-        // aiMaterial's emissive intensity is not applied: the FBX importer may already fold it into the color.
+        info.gltf = gltf;
+        // Specular-glossiness materials also report metal/roughness factors, but they are only the glTF defaults.
+        float glossiness = 0.f;
+        if (gltf && material->Get(AI_MATKEY_GLOSSINESS_FACTOR, glossiness) != aiReturn_SUCCESS) {
+            MetalRoughFactors factors;
+            aiColor4D baseColor(1.f, 1.f, 1.f, 1.f);
+            material->Get(AI_MATKEY_BASE_COLOR, baseColor);
+            factors.baseColor = glm::vec3(baseColor.r, baseColor.g, baseColor.b);
+            material->Get(AI_MATKEY_METALLIC_FACTOR, factors.metallic);
+            material->Get(AI_MATKEY_ROUGHNESS_FACTOR, factors.roughness);
+            info.metalRough = factors;
+        }
+        // Emissive intensity is applied to glTF only: the FBX importer may already fold it into the color.
         aiColor3D emissive(0.f, 0.f, 0.f);
         if (material->Get(AI_MATKEY_COLOR_EMISSIVE, emissive) == aiReturn_SUCCESS) {
             info.emissive = glm::max(glm::vec3(emissive.r, emissive.g, emissive.b), glm::vec3(0.f));
+        }
+        float emissiveStrength = 1.f;
+        if (gltf && material->Get(AI_MATKEY_EMISSIVE_INTENSITY, emissiveStrength) == aiReturn_SUCCESS) {
+            info.emissive *= std::max(emissiveStrength, 0.f);
         }
         for (auto& [assimpType, typeName] : textureTypes) {
             auto indices = loadMaterialTextures(scene, material, assimpType);

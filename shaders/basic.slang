@@ -13,6 +13,7 @@ struct VertexOutput {
     [[vk::location(4)]] nointerpolation float2 outMetalRoughFactors; // x: metallic, y: roughness
     [[vk::location(5)]] nointerpolation int4 outExtraTextureIDs; // x: emissive, y: metallic, z: roughness, w: occlusion (-1: none)
     [[vk::location(6)]] nointerpolation float3 outEmissive;
+    [[vk::location(7)]] nointerpolation float3 outColorFactor;
     float4 gl_Position : SV_Position;
 };
 
@@ -35,6 +36,7 @@ VertexOutput vertexMain(uint gl_VertexIndex : SV_VertexID, uint objectIndex : SV
     output.outMetalRoughFactors = materialData.metal_rough_factors.xy;
     output.outExtraTextureIDs = int4(materialData.emissiveTexID, materialData.metallicTexID, materialData.roughnessTexID, materialData.aoTexID);
     output.outEmissive = materialData.emissiveFactors.xyz;
+    output.outColorFactor = materialData.colorFactors.xyz;
 
     return output;
 }
@@ -189,7 +191,7 @@ uint shadedLightIndex(uint cluster, uint n) {
 
 float3 shadePBR(VertexOutput input, float3 albedo, float3 N) {
     float3 orm = globalTextures[input.outTextureIDs.y].Sample(input.outTexCoords).xyz;
-    float occlusion = orm.x;
+    float occlusion = (input.outTextureIDs.w & MATERIAL_FLAG_GLTF_MAPS) != 0 ? 1.0f : orm.x;
     float roughnessSample = orm.y;
     float metallicSample = orm.z;
     // Separate single-channel maps replace the matching ORM channel.
@@ -238,6 +240,7 @@ void fragmentMain(
     out float4 outFragColor : SV_Target0
 ) {
     float4 baseColor = globalTextures[input.outTextureIDs.x].Sample(input.outTexCoords);
+    baseColor.xyz *= input.outColorFactor;
 
     if (sceneData.clusterDebugView != CLUSTER_VIEW_OFF) {
         uint index = pixelCluster(input);
@@ -253,6 +256,7 @@ void fragmentMain(
         float3 N = normalize(input.outNormal);
         if (input.outTextureIDs.z >= 0) {
             float2 mapRG = globalTextures[input.outTextureIDs.z].Sample(input.outTexCoords).xy;
+            if ((input.outTextureIDs.w & MATERIAL_FLAG_GLTF_MAPS) != 0) mapRG.y = 1.0f - mapRG.y;
             N = applyNormalMap(N, input.outWorldPos, input.outTexCoords, mapRG);
         }
         outFragColor = float4(shadePBR(input, baseColor.xyz, N) + materialEmissive(input), 1.0f);
