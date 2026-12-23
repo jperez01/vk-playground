@@ -70,6 +70,8 @@
 // tangent-space map with +green pointing down the image (DirectX convention). The metallic/roughness/ao texture
 // IDs, when set, override the matching channel of the ORM map.
 #define MATERIAL_FLAG_PBR_TEXTURES    1
+// Maps follow glTF instead: +green points up in normal maps, and the ORM map's red channel is not occlusion.
+#define MATERIAL_FLAG_GLTF_MAPS       2
 
 // Per object id, immutable between scene rebuilds: local bounds plus the draw's index range.
 struct GPUCullData {
@@ -168,7 +170,7 @@ struct Vertex {
 
 struct GPUGLTFMaterial {
     GPU_FLOAT4 colorFactors;
-    GPU_FLOAT4 metal_rough_factors;
+    GPU_FLOAT4 metal_rough_factors; // x: metallic, y: roughness, z: normal map scale, w: occlusion strength
     GPU_INT colorTexID;
     GPU_INT metalRoughTexID;
     GPU_INT normalTexID; // -1: no normal map

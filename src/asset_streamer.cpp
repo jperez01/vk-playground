@@ -365,7 +365,9 @@ void AssetStreamer::onImported(ParseResult& result)
         newMat->data.pipeline = &engine->meshPipelines.opaquePipeline;
         newMat->data.materialBuffer = materialBufferAddress + i * sizeof(GPUGLTFMaterial);
         materials.push_back(newMat);
-        scene->materials["material" + std::to_string(i)] = newMat;
+        std::string name = material.name.empty() ? "material" + std::to_string(i) : material.name;
+        while (scene->materials.contains(name)) name += "#" + std::to_string(i);
+        scene->materials[name] = newMat;
     }
     VK_CHECK(vmaFlushAllocation(engine->allocator, scene->materialDataBuffer.allocation, 0, VK_WHOLE_SIZE));
 

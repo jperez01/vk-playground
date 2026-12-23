@@ -10,9 +10,10 @@ struct VertexOutput {
     [[vk::location(1)]] float2 outTexCoords;
     [[vk::location(2)]] nointerpolation int4 outTextureIDs; // x: color, y: metal-rough, z: normal (-1: none), w: flags
     [[vk::location(3)]] float3 outWorldPos;
-    [[vk::location(4)]] nointerpolation float2 outMetalRoughFactors; // x: metallic, y: roughness
+    [[vk::location(4)]] nointerpolation float4 outMetalRoughFactors; // metal_rough_factors
     [[vk::location(5)]] nointerpolation int4 outExtraTextureIDs; // x: emissive, y: metallic, z: roughness, w: occlusion (-1: none)
     [[vk::location(6)]] nointerpolation float3 outEmissive;
+    [[vk::location(7)]] float3 outColorFactor; // base color factor times vertex color
     float4 gl_Position : SV_Position;
 };
 
@@ -32,16 +33,17 @@ VertexOutput vertexMain(uint gl_VertexIndex : SV_VertexID, uint objectIndex : SV
     // Read the material once per vertex; the fragment shader gets the texture IDs as flat varyings.
     GPUGLTFMaterial materialData = *object.materialBuffer;
     output.outTextureIDs = int4(materialData.colorTexID, materialData.metalRoughTexID, materialData.normalTexID, materialData.flags);
-    output.outMetalRoughFactors = materialData.metal_rough_factors.xy;
+    output.outMetalRoughFactors = materialData.metal_rough_factors;
     output.outExtraTextureIDs = int4(materialData.emissiveTexID, materialData.metallicTexID, materialData.roughnessTexID, materialData.aoTexID);
     output.outEmissive = materialData.emissiveFactors.xyz;
+    output.outColorFactor = materialData.colorFactors.xyz * currentVertex.color.xyz;
 
     return output;
 }
 
 // Tangent-space normal from a two-channel (BC5) map, +green down the image. Texture v grows down the image,
 // so the bitangent (direction of increasing v) is already the DirectX green axis.
-float3 applyNormalMap(float3 N, float3 worldPos, float2 uv, float2 mapRG) {
+float3 applyNormalMap(float3 N, float3 worldPos, float2 uv, float2 mapRG, float scale) {
     float3 dp1 = ddx(worldPos);
     float3 dp2 = ddy(worldPos);
     float2 duv1 = ddx(uv);
@@ -60,7 +62,7 @@ float3 applyNormalMap(float3 N, float3 worldPos, float2 uv, float2 mapRG) {
 
     float2 xy = mapRG * 2.0f - 1.0f;
     float z = sqrt(saturate(1.0f - dot(xy, xy)));
-    return normalize(T * xy.x + B * xy.y + N * z);
+    return normalize((T * xy.x + B * xy.y) * scale + N * z);
 }
 
 float3 cameraPosition() {
@@ -189,13 +191,14 @@ uint shadedLightIndex(uint cluster, uint n) {
 
 float3 shadePBR(VertexOutput input, float3 albedo, float3 N) {
     float3 orm = globalTextures[input.outTextureIDs.y].Sample(input.outTexCoords).xyz;
-    float occlusion = orm.x;
+    float occlusion = (input.outTextureIDs.w & MATERIAL_FLAG_GLTF_MAPS) != 0 ? 1.0f : orm.x;
     float roughnessSample = orm.y;
     float metallicSample = orm.z;
     // Separate single-channel maps replace the matching ORM channel.
     if (input.outExtraTextureIDs.y >= 0) metallicSample = globalTextures[input.outExtraTextureIDs.y].Sample(input.outTexCoords).x;
     if (input.outExtraTextureIDs.z >= 0) roughnessSample = globalTextures[input.outExtraTextureIDs.z].Sample(input.outTexCoords).x;
     if (input.outExtraTextureIDs.w >= 0) occlusion = globalTextures[input.outExtraTextureIDs.w].Sample(input.outTexCoords).x;
+    occlusion = lerp(1.0f, occlusion, input.outMetalRoughFactors.w);
     float roughness = clamp(roughnessSample * input.outMetalRoughFactors.y, 0.045f, 1.0f);
     float metallic = saturate(metallicSample * input.outMetalRoughFactors.x);
 
@@ -238,6 +241,7 @@ void fragmentMain(
     out float4 outFragColor : SV_Target0
 ) {
     float4 baseColor = globalTextures[input.outTextureIDs.x].Sample(input.outTexCoords);
+    baseColor.xyz *= input.outColorFactor;
 
     if (sceneData.clusterDebugView != CLUSTER_VIEW_OFF) {
         uint index = pixelCluster(input);
@@ -253,7 +257,8 @@ void fragmentMain(
         float3 N = normalize(input.outNormal);
         if (input.outTextureIDs.z >= 0) {
             float2 mapRG = globalTextures[input.outTextureIDs.z].Sample(input.outTexCoords).xy;
-            N = applyNormalMap(N, input.outWorldPos, input.outTexCoords, mapRG);
+            if ((input.outTextureIDs.w & MATERIAL_FLAG_GLTF_MAPS) != 0) mapRG.y = 1.0f - mapRG.y;
+            N = applyNormalMap(N, input.outWorldPos, input.outTexCoords, mapRG, input.outMetalRoughFactors.z);
         }
         outFragColor = float4(shadePBR(input, baseColor.xyz, N) + materialEmissive(input), 1.0f);
         // BaseColor alpha is opacity; the opaque pipeline has no blending, so cut out instead.

@@ -222,15 +222,31 @@ std::optional<SceneImport> importModel(const std::string& filePath)
         const bool hasOrm = material.metalRoughTexture >= 0;
         const float metallicFactor = hasOrm || material.metallicTexture >= 0 ? 1.f : 0.f;
         const float roughnessFactor = hasOrm || material.roughnessTexture >= 0 ? 1.f : 0.8f;
-        constants.metal_rough_factors = glm::vec4(metallicFactor, roughnessFactor, 0.f, 0.f);
+        constants.metal_rough_factors = glm::vec4(metallicFactor, roughnessFactor, 1.f, 1.f);
         constants.normalTexID = -1;
         constants.emissiveTexID = constants.metallicTexID = constants.roughnessTexID = constants.aoTexID = -1;
         constants.flags = material.colorTexture >= 0 ? MATERIAL_FLAG_PBR_TEXTURES : 0;
 
         glm::vec3 emissive(0.f);
-        if (i < model.materialInfo.size()) emissive = model.materialInfo[i].emissive;
-        // An emissive map with no emissive color (FBX often leaves it black) still has to show.
-        if (material.emissiveTexture >= 0 && glm::max(emissive.x, glm::max(emissive.y, emissive.z)) <= 0.f) emissive = glm::vec3(1.f);
+        bool gltf = false;
+        if (i < model.materialInfo.size()) {
+            const MaterialInfo& info = model.materialInfo[i];
+            material.name = info.name;
+            emissive = info.emissive;
+            gltf = info.gltf;
+            constants.metal_rough_factors.z = info.normalScale;
+            constants.metal_rough_factors.w = std::clamp(info.occlusionStrength, 0.f, 1.f);
+            if (info.metalRough) {
+                // The file's factors replace the guesses above, and apply with or without maps.
+                constants.colorFactors = glm::vec4(info.metalRough->baseColor, 1.f);
+                constants.metal_rough_factors.x = info.metalRough->metallic;
+                constants.metal_rough_factors.y = info.metalRough->roughness;
+                constants.flags |= MATERIAL_FLAG_PBR_TEXTURES;
+            }
+        }
+        if (gltf) constants.flags |= MATERIAL_FLAG_GLTF_MAPS;
+        // An emissive map with no emissive color (FBX often leaves it black) still has to show. In glTF black means off.
+        if (!gltf && material.emissiveTexture >= 0 && glm::max(emissive.x, glm::max(emissive.y, emissive.z)) <= 0.f) emissive = glm::vec3(1.f);
         constants.emissiveFactors = glm::vec4(emissive, 0.f);
     }
 
