@@ -721,7 +721,6 @@ void recordGuidesAndTransparent(VkCommandBuffer cmd, SurfaceBinder& binder, VkDe
 }
 
 
-// `transform` places the light in the world (LoadedScene::lightTransform).
 GPULight toGpuLight(const SceneLight& light, const glm::mat4& transform, float unitsPerMeter, const LightingSettings& settings)
 {
     // Intensity is defined per meter^2; shader distances are world units.
@@ -1464,7 +1463,6 @@ void MeshPipelines::buildPipelines(VulkanEngine* engine)
 	// finally build the pipeline
     const VkPipeline opaquePipeline = pipelineBuilder.buildPipeline(engine->device);
 
-	// create the blended variant (only blending differs; depth/cull are dynamic)
 	pipelineBuilder.enableBlendingAlphaBlend();
     const VkPipeline blendedPipeline = pipelineBuilder.buildPipeline(engine->device);
 

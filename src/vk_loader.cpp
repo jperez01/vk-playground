@@ -266,7 +266,6 @@ std::optional<SceneImport> importModel(const std::string& filePath)
                 if (info.twoSided) constants.flags |= MATERIAL_FLAG_TWO_SIDED;
             }
             if (info.metalRough) {
-                // The file's factors replace the guesses above, and apply with or without maps.
                 constants.colorFactors = info.metalRough->baseColor;
                 constants.metal_rough_factors.x = info.metalRough->metallic;
                 constants.metal_rough_factors.y = info.metalRough->roughness;

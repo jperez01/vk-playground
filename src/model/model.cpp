@@ -285,7 +285,6 @@ void Model::populateLights(const aiScene* scene, const LightNodes& lightNodes, b
     }
 }
 
-// Settings the file leaves out keep the defaults.
 static SamplerDesc gltfSampler(const aiMaterial& material, aiTextureType type, unsigned int slot) {
     SamplerDesc sampler;
     auto addressMode = [](int mode) {

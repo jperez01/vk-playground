@@ -19,7 +19,7 @@
 #include <camera.h>
 #include "cpu_draw_list.h"
 #include "scene.h"
-#include "scene_import.h" // SamplerDesc
+#include "scene_import.h"
 #include "gpu_profiler.h"
 #include "upload_batch.h"
 #include "editor_guides.h"

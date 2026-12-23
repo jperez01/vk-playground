@@ -400,7 +400,6 @@ void AssetStreamer::onImported(ParseResult& result)
         scene->meshes[meshAsset->name + "_" + std::to_string(i)] = meshAsset;
     }
 
-    // The file's tree; nodes that place the same mesh share its MeshAsset.
     scene->nodes.reserve(import.nodes.size());
     for (const NodeImport& source : import.nodes) {
         std::shared_ptr<Node> node;

@@ -17,7 +17,7 @@
 #include "dds.h"
 #include "vk_types.h"
 #include "scene.h"
-#include "scene_import.h" // NodeImport
+#include "scene_import.h"
 
 struct Mesh {
     std::vector<Vertex> vertices;

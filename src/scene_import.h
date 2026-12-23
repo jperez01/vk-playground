@@ -74,7 +74,7 @@ struct SceneImport {
     std::vector<Vertex> vertices;          // all meshes share one vertex buffer and one index buffer
     std::vector<uint32_t> indices;         // already offset by each mesh's first vertex
     std::vector<MeshImport> meshes;
-    std::vector<NodeImport> nodes;         // the file's tree
+    std::vector<NodeImport> nodes;
     std::vector<MaterialImport> materials; // never empty: one default material is appended if the file has none
     std::vector<TextureRequest> textures;  // only textures some material binds
     std::vector<SceneLight> lights;

@@ -72,7 +72,7 @@ struct EditorState {
     std::string pendingSelection;
     bool pickPressValid = false;
     std::weak_ptr<Node> selectedNode;
-    bool revealSelection = false; // open the tree down to the selection and scroll to it
+    bool revealSelection = false;
     // Box of the selected node's subtree. Moving the node itself leaves it valid: it is in the node's space.
     std::weak_ptr<Node> boxNode;
     std::optional<Editor::LocalBox> box;
@@ -186,7 +186,6 @@ void drawNode(const FileEntry& file, const std::shared_ptr<Node>& node)
 {
     ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
     if (node->children.empty()) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
-    // The file's root starts open.
     if (node->parent.expired()) flags |= ImGuiTreeNodeFlags_DefaultOpen;
     const bool selected = state.selectedFile == file.path && state.selectedNode.lock() == node;
     if (selected) {
