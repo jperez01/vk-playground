@@ -170,7 +170,7 @@ struct Vertex {
 
 struct GPUGLTFMaterial {
     GPU_FLOAT4 colorFactors;
-    GPU_FLOAT4 metal_rough_factors;
+    GPU_FLOAT4 metal_rough_factors; // x: metallic, y: roughness, z: normal map scale, w: occlusion strength
     GPU_INT colorTexID;
     GPU_INT metalRoughTexID;
     GPU_INT normalTexID; // -1: no normal map

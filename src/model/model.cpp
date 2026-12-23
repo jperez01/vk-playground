@@ -71,10 +71,11 @@ Model::Model(const std::string& filePath) {
         std::cerr << importer.GetErrorString() << std::endl;
         return;
     }
-    const auto meshIndices = populateMeshBuffer(scene);
     std::string extension = std::filesystem::path(filePath).extension().string();
     std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return (char)std::tolower(c); });
     const bool fbx = extension == ".fbx";
+    const bool gltf = extension == ".gltf" || extension == ".glb";
+    const auto meshIndices = populateMeshBuffer(scene, gltf);
     if (fbx) {
         // Assimp leaves FBX coordinates in file units; UnitScaleFactor is centimeters per unit.
         float centimetersPerUnit = 1.f;
@@ -85,11 +86,11 @@ Model::Model(const std::string& filePath) {
     }
     const auto lightNodeWorlds = populateInstances(scene, meshIndices);
     populateLights(scene, lightNodeWorlds, fbx);
-    populateTextures(scene, extension == ".gltf" || extension == ".glb");
+    populateTextures(scene, gltf);
     loaded = true;
 }
 
-std::vector<std::optional<uint32_t>> Model::populateMeshBuffer(const aiScene* scene) {
+std::vector<std::optional<uint32_t>> Model::populateMeshBuffer(const aiScene* scene, bool gltf) {
     // The renderer draws triangles only. Assimp's own removal (AI_CONFIG_PP_SBP_REMOVE) fails the whole file,
     // lights included, when no mesh survives it.
     std::vector<std::optional<uint32_t>> meshIndices(scene->mNumMeshes);
@@ -131,7 +132,12 @@ std::vector<std::optional<uint32_t>> Model::populateMeshBuffer(const aiScene* sc
                 vertex.uv_x = 0.f;
                 vertex.uv_y = 0.f;
             }
+            // glTF only: vertex colors in other formats often hold masks or other data.
             vertex.color = glm::vec4(1.f);
+            if (gltf && mesh->mColors[0]) {
+                const aiColor4D& color = mesh->mColors[0][v];
+                vertex.color = glm::vec4(color.r, color.g, color.b, color.a);
+            }
 
             if (v == 0) {
                 minpos = maxpos = vertex.position;
@@ -261,7 +267,13 @@ void Model::populateTextures(const aiScene *scene, bool gltf) {
     for (unsigned int i = 0; i < scene->mNumMaterials; i++) {
         aiMaterial* material = scene->mMaterials[i];
         MaterialInfo info;
+        info.name = material->GetName().C_Str();
         info.gltf = gltf;
+        if (gltf) {
+            material->Get(AI_MATKEY_GLTF_TEXTURE_SCALE(aiTextureType_NORMALS, 0), info.normalScale);
+            // AI_MATKEY_GLTF_TEXTURE_STRENGTH names "$tex.strength", but Assimp's glTF importer writes this key.
+            material->Get("$tex.file.strength", aiTextureType_LIGHTMAP, 0, info.occlusionStrength);
+        }
         // Specular-glossiness materials also report metal/roughness factors, but they are only the glTF defaults.
         float glossiness = 0.f;
         if (gltf && material->Get(AI_MATKEY_GLOSSINESS_FACTOR, glossiness) != aiReturn_SUCCESS) {

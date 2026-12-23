@@ -24,6 +24,7 @@ struct TextureRequest {
 };
 
 struct MaterialImport {
+    std::string name;                    // may be empty or repeat
     GPUGLTFMaterial constants {};        // factors + flags; the *TexID fields are filled at registration
     int colorTexture { -1 };             // index into SceneImport::textures, -1 = none
     int metalRoughTexture { -1 };
