@@ -216,6 +216,17 @@ The executable prints each check and returns nonzero if either group fails. It i
 
 See [the frustum-culling completion roadmap and session handoff](docs/FRUSTUM_CULLING_ROADMAP.md) for current evidence, remaining CPU verification, and the staged path through indirect drawing, GPU visibility, and optional batching/compaction.
 
+## Tests
+
+`tests/` holds unit tests for code that needs no window, GPU or Vulkan driver: model import, DDS parsing, viewport picking and the camera. CI runs them, and the exercise checks, on each pull request. From an MSVC developer shell:
+
+```sh
+cmake --build cmake-build-debug --target unit_tests rendering_exercises
+ctest --test-dir cmake-build-debug --output-on-failure
+```
+
+[The testing plan](docs/TESTING_PLAN.md) explains what to test where, and what comes next.
+
 ## Code checks
 
 CI runs clang-tidy on each pull request, and any finding fails the build. The rules are in `.clang-tidy`, which clangd also reads. To run the same check locally, use PowerShell 7 and LLVM 23 with a configured build tree:
@@ -227,7 +238,7 @@ CI runs clang-tidy on each pull request, and any finding fails the build. The ru
 CI also checks C++ formatting against `.clang-format`. To format the code, use clang-format 23:
 
 ```powershell
-clang-format -i (git ls-files 'src/*.cpp' 'src/*.h' 'shared/*.cpp' 'shared/*.h' 'exercises/*.cpp')
+clang-format -i (git ls-files 'src/*.cpp' 'src/*.h' 'shared/*.cpp' 'shared/*.h' 'exercises/*.cpp' 'tests/*.cpp' 'tests/*.h')
 ```
 
 `.git-blame-ignore-revs` lists commits that only change formatting. GitHub's blame view skips them; for local blame, run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once.
@@ -244,6 +255,7 @@ clang-format -i (git ls-files 'src/*.cpp' 'src/*.h' 'shared/*.cpp' 'shared/*.h' 
 | `shared/` | Reusable Vulkan helpers: initializers, image transitions and blits, pipeline and descriptor builders, the camera, and the core types |
 | `shaders/` | Slang shaders. A file ending in `_comp` is a compute shader. Other files define `vertexMain` and/or `fragmentMain`. |
 | `docs/` | Design notes and improvement plans |
+| `tests/` | Unit tests that need no GPU |
 | `exercises/` | On-demand C++ learning exercises, independent of the renderer |
 
 ## License

@@ -27,5 +27,5 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/clang-format"
           "$RUNNER_TEMP/clang-format/bin/pip" install --require-hashes --only-binary=:all: -r scripts/ci/clang-format-requirements.txt
-          git ls-files -z 'src/*.cpp' 'src/*.h' 'shared/*.cpp' 'shared/*.h' 'exercises/*.cpp' |
+          git ls-files -z 'src/*.cpp' 'src/*.h' 'shared/*.cpp' 'shared/*.h' 'exercises/*.cpp' 'tests/*.cpp' 'tests/*.h' |
             xargs -0 "$RUNNER_TEMP/clang-format/bin/clang-format" --dry-run --Werror

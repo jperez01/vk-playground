@@ -14,7 +14,7 @@ $root = Split-Path $PSScriptRoot -Parent
 $database = Join-Path ([IO.Path]::GetFullPath($BuildDirectory, $root)) 'compile_commands.json'
 if (-not (Test-Path -LiteralPath $database -PathType Leaf)) { throw "Missing $database; configure CMake with Ninja first." }
 
-$projectSource = '^' + [regex]::Escape($root.Replace('\', '/')) + '/(src|shared|exercises)/.*\.cpp$'
+$projectSource = '^' + [regex]::Escape($root.Replace('\', '/')) + '/(src|shared|exercises|tests)/.*\.cpp$'
 $entries = @(Get-Content -LiteralPath $database -Raw | ConvertFrom-Json |
     Where-Object { $_.file.Replace('\', '/') -match $projectSource })
 if ($entries.Count -eq 0) { throw "No project sources in $database" }

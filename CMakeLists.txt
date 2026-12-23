@@ -30,6 +30,7 @@ add_subdirectory(src)
 
 enable_testing()
 add_subdirectory(exercises)
+add_subdirectory(tests)
 
 file(MAKE_DIRECTORY "${PROJECT_SOURCE_DIR}/spirv")
 # Regenerate Ninja's dependencies when a shader or include is added, renamed, or removed.
