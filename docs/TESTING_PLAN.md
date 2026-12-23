@@ -7,7 +7,7 @@ How to test this renderer, what exists today, and what to build next.
 | Step | What | Needs a GPU | Status |
 |---|---|---|---|
 | 1 | Unit tests for CPU code | No | Done |
-| 2 | Move lifetime rules out of Vulkan code and test them | No | Next |
+| 2 | Move lifetime rules out of Vulkan code and test them | No | In progress: texture slots done |
 | 3 | Run the renderer without a window, fail on validation errors | Yes, or a CPU driver | Planned |
 | 4 | Compare rendered images with approved ones | Same as step 3 | Planned, after 3 |
 
@@ -81,31 +81,17 @@ Not covered yet:
 
 ## Step 2: lifetime rules
 
-The renderer frees or reuses things once the GPU's timeline passes a value. That rule is only arithmetic, but it sits inside Vulkan code. Move it out, one place at a time:
+The renderer frees or reuses things once the GPU's timeline reaches a value. That rule is only a comparison of numbers. `RetireQueue` (`shared/retire_queue.h`) holds it once, with tests, and each place that waits for the GPU should use it:
 
-1. **Texture slots.** Take the slot choice out of `VulkanEngine::reserveGlobalTexture` and `releaseGlobalTexture`. The engine keeps the descriptor writes.
-2. **`DeletionQueue`.** Split "which entries are ready" from "destroy them".
-3. **`AssetStreamer`.** The retire list, and the budget for staging memory.
+1. **Texture slots (done).** `TextureSlotPool` chooses the slot. `VulkanEngine` writes the descriptors.
+2. **`DeletionQueue`.** Replace its entry list. The locking and the Vulkan destroy calls stay.
+3. **`AssetStreamer`.** Replace `retireList`. The staging memory budget stays: it is one condition tied to thread waiting.
 
-Sketch for texture slots:
+These tests prove the rule, not that callers pass the right value. Step 3 covers part of that.
 
-```cpp
-class TextureSlotPool {
-public:
-    explicit TextureSlotPool(int capacity);
-    // Nothing when every slot is in use or still visible to the GPU.
-    std::optional<int> reserve(uint64_t gpuCompleted);
-    void release(int slot, uint64_t retireAt);
-};
-```
+**Known limit:** `reserveGlobalTexture` aborts when all 4096 slots are taken, even if released slots would be free a frame or two later. Replacing one very large scene with another can hit this. Fix: let the upload wait a frame and try again.
 
-Test at least:
-
-- A released slot is not handed out before its retire value, and is handed out at that value.
-- A full pool returns nothing.
-- Loading and unloading many times never needs more slots than are in use at once. Slots leaked this way before #51.
-
-**Done when** all three rules have tests and `demo` uses the new classes.
+**Done when** all three places use `RetireQueue`.
 
 ## Step 3: run without a window
 

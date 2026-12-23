@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <array>
-#include <deque>
 #include <map>
 #include <utility>
 #include <string>
@@ -30,6 +29,7 @@
 #include "bloom_pass.h"
 #include "depth_pyramid_pass.h"
 #include "cluster_cull_pass.h"
+#include <texture_slot_pool.h>
 #include <vk_deletion_queue.h>
 #include <vk_descriptors.h>
 #include <vk_pipelines.h>
@@ -183,13 +183,8 @@ public:
     std::vector<VkFence> swapchainPresentFences;
     std::vector<bool> swapchainPresentPending;
 
-    uint32_t globalTextureCount{0};
+    TextureSlotPool textureSlots{MAX_GLOBAL_TEXTURES};
     std::map<std::pair<VkImageView, VkSampler>, int> globalTextureSlots;  // slots shared through addGlobalTexture
-    struct FreeTextureSlot {
-        uint64_t retireValue;  // timeline value after which no submit samples the slot
-        int slot;
-    };
-    std::deque<FreeTextureSlot> freeTextureSlots;
     int addGlobalTexture(VkImageView view, VkSampler sampler);
     // Takes an unused slot (no dedup) bound to `placeholder` in every frame set; retargetGlobalTexture swaps it later.
     int reserveGlobalTexture(VkImageView placeholder, VkSampler sampler);

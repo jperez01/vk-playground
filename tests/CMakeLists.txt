@@ -5,6 +5,7 @@ add_executable(unit_tests EXCLUDE_FROM_ALL
     camera_test.cpp
     dds_test.cpp
     model_import_test.cpp
+    retire_queue_test.cpp
     scene_picking_test.cpp
 )
 set_target_properties(unit_tests PROPERTIES
