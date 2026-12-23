@@ -1,11 +1,10 @@
-// Records GPU uploads (meshes, textures) into the upload context's command buffer
+// Records GPU texture uploads into the upload context's command buffer
 // and submits them together with a single wait. Staging buffers live until the submit completes.
 
 #pragma once
 
 #include <vk_types.h>
 
-#include <span>
 #include <vector>
 
 // Vulkan objects an UploadBatch records and submits with. Owned by VulkanEngine.
@@ -26,10 +25,7 @@ public:
     UploadBatch(const UploadBatch&) = delete;
     UploadBatch& operator=(const UploadBatch&) = delete;
 
-    GPUMeshBuffers uploadMesh(std::span<uint32_t> indices, std::span<Vertex> vertices);
-    // Copies `size` bytes into the start of `dst` (needs TRANSFER_DST usage) and makes them visible to shader storage reads.
-    void uploadBuffer(VkBuffer dst, const void* data, size_t size);
-    AllocatedImage uploadImage(void* data, VkExtent3D size, VkFormat format, VkImageUsageFlags usage, bool mipmapped);
+    AllocatedImage uploadImage(void* data, VkExtent3D size, VkFormat format, VkImageUsageFlags usage);
 
     void submitAndWait();
 

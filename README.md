@@ -12,7 +12,7 @@ A Vulkan 1.3 renderer for learning and experimenting with modern GPU techniques.
 - **HDR pipeline:** an HDR (`R16G16B16A16_SFLOAT`) draw target, reversed-Z depth, tone mapping, and an sRGB transfer function in compute.
 - **CPU frustum culling and draw sorting:** objects are sorted by pipeline and index buffer to minimize state changes.
 - **Per-pass GPU timings** from timestamp queries, plus debug labels for RenderDoc and Nsight captures.
-- **Model loading:** glTF scenes through [fastgltf](https://github.com/spnda/fastgltf), and OBJ, FBX and other formats through [Assimp](https://github.com/assimp/assimp) from **File → Load**.
+- **Model loading:** glTF, OBJ, FBX and other formats through [Assimp](https://github.com/assimp/assimp) from **File → Load**.
 - **Empty editor workspace:** a one-unit XZ ground grid and red X / green Y / blue Z axes, with independent **View → Grid / Axes** toggles.
 - **RAII resource handling:** GPU buffers and images free themselves through a per-frame deferred-destruction list, so nothing is destroyed while the GPU might still use it.
 
@@ -221,7 +221,7 @@ See [the frustum-culling completion roadmap and session handoff](docs/FRUSTUM_CU
 | Path | Contents |
 |---|---|
 | `src/vk_engine.*` | `VulkanEngine`: device setup, swapchain, per-frame resources, and the frame loop |
-| `src/vk_loader.*` | glTF loading into meshes, materials and a scene-node hierarchy |
+| `src/vk_loader.*` | Converts Assimp models into CPU-side scene data |
 | `src/gpu_profiler.*` | Timestamp queries and debug labels for each pass |
 | `src/model/` | Assimp model import |
 | `src/app/` | Application loop and the ImGui editor UI |

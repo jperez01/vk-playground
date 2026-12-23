@@ -6,7 +6,6 @@ add_library(vma INTERFACE)
 
 add_library(stb_image INTERFACE)
 
-add_subdirectory(fastgltf)
 add_subdirectory(fmt EXCLUDE_FROM_ALL)
 
 # SDL 2.28 defaults to SDL_LIBC=OFF on MSVC and links with /NODEFAULTLIB.

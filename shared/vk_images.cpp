@@ -63,19 +63,6 @@ void vkutil::memoryBarrier(
 }
 
 
-void vkutil::transitionImageForTransferSrc(VkCommandBuffer cmd, VkImage image, VkImageLayout currentLayout, VkImageLayout newLayout)
-{
-    transitionImage(
-        cmd,
-        image,
-        currentLayout,
-        newLayout,
-        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-        VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-        VK_ACCESS_2_TRANSFER_READ_BIT);
-}
-
 void vkutil::transitionImageForTransferDst(VkCommandBuffer cmd, VkImage image, VkImageLayout currentLayout, VkImageLayout newLayout)
 {
     transitionImage(

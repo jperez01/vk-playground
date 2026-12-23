@@ -14,7 +14,6 @@ namespace Editor
 {
     void handleUi(VulkanEngine* engine, Camera& camera);
     bool capturesPointer();
-    void setupTheme();
 }
 
 std::optional<std::string> openFileDialog();

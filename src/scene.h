@@ -13,7 +13,6 @@ class VulkanEngine;
 
 struct Bounds {
     glm::vec3 origin;
-    float sphereRadius;
     glm::vec3 extents;
 };
 
@@ -96,8 +95,6 @@ struct LoadedScene {
 
     // nodes that dont have a parent, for iterating through the file in tree order
     std::vector<std::shared_ptr<Node>> topNodes;
-
-    std::vector<VkSampler> samplers;
 
     AllocatedBuffer materialDataBuffer;
 

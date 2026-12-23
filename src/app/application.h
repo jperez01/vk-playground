@@ -14,7 +14,6 @@ public:
     VulkanEngine engine;
     Camera mainCamera;
     bool isInitialized { false };
-    bool resizeRequested{false};
     bool freezeRendering{false};
 
     void run();
