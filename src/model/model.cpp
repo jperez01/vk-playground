@@ -19,16 +19,14 @@
 
 namespace {
 
-glm::mat4 toGlm(const aiMatrix4x4& m)
-{
+glm::mat4 toGlm(const aiMatrix4x4& m) {
     // aiMatrix4x4 is row-major, glm is column-major.
     return glm::transpose(glm::make_mat4(&m.a1));
 }
 
 // Rotates the file's up/right axes onto the engine's (+Y up, +X right, right-handed).
 // Formats that don't record axes (and FBX files that already are Y-up/X-right) give identity.
-glm::mat4 axisConversion(const aiScene* scene)
-{
+glm::mat4 axisConversion(const aiScene* scene) {
     if (!scene->mMetaData) return glm::mat4(1.f);
 
     int32_t upAxis = 1, upSign = 1, coordAxis = 0, coordSign = 1;
@@ -53,7 +51,7 @@ glm::mat4 axisConversion(const aiScene* scene)
     return m;
 }
 
-} // namespace
+}  // namespace
 
 Model::Model(const std::string& filePath) {
     overallPath = (std::filesystem::path(filePath).parent_path() / "").string();
@@ -61,8 +59,8 @@ Model::Model(const std::string& filePath) {
     Assimp::Importer importer;
     // FlipUVs: FBX/OBJ put v=0 at the bottom, Vulkan samples image row 0 (the top of the file) at v=0.
     // SortByPType: splits mixed meshes, so each mesh holds one primitive type.
-    unsigned int flags = aiProcess_Triangulate | aiProcess_GenNormals | aiProcess_JoinIdenticalVertices | aiProcess_SortByPType
-        | aiProcess_FlipUVs;
+    unsigned int flags = aiProcess_Triangulate | aiProcess_GenNormals | aiProcess_JoinIdenticalVertices |
+                         aiProcess_SortByPType | aiProcess_FlipUVs;
     const aiScene* scene = importer.ReadFile(filePath, flags);
 
     if (scene == nullptr) {
@@ -71,7 +69,8 @@ Model::Model(const std::string& filePath) {
         return;
     }
     std::string extension = std::filesystem::path(filePath).extension().string();
-    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+    std::transform(extension.begin(), extension.end(), extension.begin(),
+                   [](unsigned char c) { return (char)std::tolower(c); });
     const bool fbx = extension == ".fbx";
     const bool gltf = extension == ".gltf" || extension == ".glb";
     const auto meshIndices = populateMeshBuffer(scene, gltf);
@@ -160,7 +159,7 @@ std::vector<std::optional<uint32_t>> Model::populateMeshBuffer(const aiScene* sc
 }
 
 Model::LightNodes Model::populateNodes(const aiScene* scene, const std::vector<std::optional<uint32_t>>& meshIndices,
-    bool fbx) {
+                                       bool fbx) {
     LightNodes lightNodes;
     if (!scene->mRootNode) return lightNodes;
 
@@ -170,13 +169,13 @@ Model::LightNodes Model::populateNodes(const aiScene* scene, const std::vector<s
     struct Pending {
         const aiNode* node;
         int32_t parent;
-        glm::mat4 carried; // transforms of folded FBX helper nodes above this one
-        int32_t visited;   // index of the emitted node once its children are done, else -1
+        glm::mat4 carried;  // transforms of folded FBX helper nodes above this one
+        int32_t visited;    // index of the emitted node once its children are done, else -1
     };
     // Assimp rotates the root of a Z-up (or otherwise turned) FBX itself, but only when the file has meshes.
     const glm::mat4 rootConversion = scene->mNumMeshes == 0 ? axisConversion(scene) : glm::mat4(1.f);
     std::vector<Pending> stack;
-    stack.push_back({ scene->mRootNode, -1, rootConversion, -1 });
+    stack.push_back({scene->mRootNode, -1, rootConversion, -1});
     std::vector<uint32_t> parts;
 
     while (!stack.empty()) {
@@ -186,7 +185,8 @@ Model::LightNodes Model::populateNodes(const aiScene* scene, const std::vector<s
         const std::string name = node->mName.C_Str();
 
         if (pending.visited >= 0) {
-            if (const auto found = lightNodes.find(name); found != lightNodes.end()) found->second.push_back(pending.visited);
+            if (const auto found = lightNodes.find(name); found != lightNodes.end())
+                found->second.push_back(pending.visited);
             continue;
         }
 
@@ -194,14 +194,14 @@ Model::LightNodes Model::populateNodes(const aiScene* scene, const std::vector<s
         // Assimp splits an FBX pivot chain into helper nodes; fold each into the next real node.
         if (fbx && node->mNumMeshes == 0 && node->mNumChildren > 0 && name.find("_$AssimpFbx$_") != std::string::npos) {
             for (unsigned int i = node->mNumChildren; i-- > 0;) {
-                stack.push_back({ node->mChildren[i], pending.parent, local, -1 });
+                stack.push_back({node->mChildren[i], pending.parent, local, -1});
             }
             continue;
         }
 
         const int32_t index = static_cast<int32_t>(nodes.size());
         const glm::mat4 world = pending.parent < 0 ? local : nodes[pending.parent].world * local;
-        nodes.push_back({ name, pending.parent, -1, local, world });
+        nodes.push_back({name, pending.parent, -1, local, world});
 
         parts.clear();
         for (unsigned int i = 0; i < node->mNumMeshes; i++) {
@@ -213,14 +213,14 @@ Model::LightNodes Model::populateNodes(const aiScene* scene, const std::vector<s
             // One child per part, so each can still be selected and moved.
             for (size_t i = 0; i < parts.size(); i++) {
                 const std::string& meshName = meshes[parts[i]].name;
-                nodes.push_back({ (meshName.empty() ? "part" : meshName) + " [" + std::to_string(i) + "]", index,
-                    static_cast<int32_t>(parts[i]), glm::mat4(1.f), world });
+                nodes.push_back({(meshName.empty() ? "part" : meshName) + " [" + std::to_string(i) + "]", index,
+                                 static_cast<int32_t>(parts[i]), glm::mat4(1.f), world});
             }
         }
 
-        stack.push_back({ node, pending.parent, glm::mat4(1.f), index });
+        stack.push_back({node, pending.parent, glm::mat4(1.f), index});
         for (unsigned int i = node->mNumChildren; i-- > 0;) {
-            stack.push_back({ node->mChildren[i], index, glm::mat4(1.f), -1 });
+            stack.push_back({node->mChildren[i], index, glm::mat4(1.f), -1});
         }
     }
     return lightNodes;
@@ -239,12 +239,18 @@ void Model::populateLights(const aiScene* scene, const LightNodes& lightNodes, b
         SceneLight light;
         light.name = name;
         switch (src->mType) {
-        case aiLightSource_DIRECTIONAL: light.type = LightType::Directional; break;
-        case aiLightSource_POINT: light.type = LightType::Point; break;
-        case aiLightSource_SPOT: light.type = LightType::Spot; break;
-        default:
-            std::cerr << "Skipping light " << name << ": unsupported type\n";
-            continue;
+            case aiLightSource_DIRECTIONAL:
+                light.type = LightType::Directional;
+                break;
+            case aiLightSource_POINT:
+                light.type = LightType::Point;
+                break;
+            case aiLightSource_SPOT:
+                light.type = LightType::Spot;
+                break;
+            default:
+                std::cerr << "Skipping light " << name << ": unsupported type\n";
+                continue;
         }
 
         const std::string key = src->mName.C_Str();
@@ -257,7 +263,7 @@ void Model::populateLights(const aiScene* scene, const LightNodes& lightNodes, b
         const std::vector<int32_t>& candidates = it->second;
         if (candidates.size() != lightCounts[key]) {
             std::cerr << "Light " << name << ": " << lightCounts[key] << " lights but " << candidates.size()
-                << " nodes of that name; using the first node\n";
+                      << " nodes of that name; using the first node\n";
             light.node = candidates.front();
         } else {
             light.node = candidates[ordinal];
@@ -268,7 +274,7 @@ void Model::populateLights(const aiScene* scene, const LightNodes& lightNodes, b
         light.direction = glm::length(direction) < 1e-6f ? glm::vec3(0.f, -1.f, 0.f) : glm::normalize(direction);
 
         const glm::vec3 rgb(src->mColorDiffuse.r, src->mColorDiffuse.g, src->mColorDiffuse.b);
-        const float intensity = std::max({ rgb.r, rgb.g, rgb.b });
+        const float intensity = std::max({rgb.r, rgb.g, rgb.b});
         if (intensity <= 0.f) continue;
         light.intensity = intensity;
         light.color = rgb / intensity;
@@ -289,14 +295,19 @@ static SamplerDesc gltfSampler(const aiMaterial& material, aiTextureType type, u
     SamplerDesc sampler;
     auto addressMode = [](int mode) {
         switch (mode) {
-        case aiTextureMapMode_Clamp: return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-        case aiTextureMapMode_Mirror: return VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT;
-        default: return VK_SAMPLER_ADDRESS_MODE_REPEAT;
+            case aiTextureMapMode_Clamp:
+                return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+            case aiTextureMapMode_Mirror:
+                return VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT;
+            default:
+                return VK_SAMPLER_ADDRESS_MODE_REPEAT;
         }
     };
     int value = 0;
-    if (material.Get(AI_MATKEY_MAPPINGMODE_U(type, slot), value) == aiReturn_SUCCESS) sampler.addressU = addressMode(value);
-    if (material.Get(AI_MATKEY_MAPPINGMODE_V(type, slot), value) == aiReturn_SUCCESS) sampler.addressV = addressMode(value);
+    if (material.Get(AI_MATKEY_MAPPINGMODE_U(type, slot), value) == aiReturn_SUCCESS)
+        sampler.addressU = addressMode(value);
+    if (material.Get(AI_MATKEY_MAPPINGMODE_V(type, slot), value) == aiReturn_SUCCESS)
+        sampler.addressV = addressMode(value);
 
     // Assimp passes the filters through as the OpenGL values that glTF stores.
     constexpr int nearest = 9728, nearestMipNearest = 9984, linearMipNearest = 9985, nearestMipLinear = 9986;
@@ -304,8 +315,10 @@ static SamplerDesc gltfSampler(const aiMaterial& material, aiTextureType type, u
         sampler.magFilter = VK_FILTER_NEAREST;
     }
     if (material.Get(AI_MATKEY_GLTF_MAPPINGFILTER_MIN(type, slot), value) == aiReturn_SUCCESS) {
-        if (value == nearest || value == nearestMipNearest || value == nearestMipLinear) sampler.minFilter = VK_FILTER_NEAREST;
-        if (value == nearestMipNearest || value == linearMipNearest) sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        if (value == nearest || value == nearestMipNearest || value == nearestMipLinear)
+            sampler.minFilter = VK_FILTER_NEAREST;
+        if (value == nearestMipNearest || value == linearMipNearest)
+            sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
         if (value < nearestMipNearest) {
             sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
             sampler.mipmapped = false;
@@ -314,32 +327,24 @@ static SamplerDesc gltfSampler(const aiMaterial& material, aiTextureType type, u
     return sampler;
 }
 
-void Model::populateTextures(const aiScene *scene, bool gltf) {
+void Model::populateTextures(const aiScene* scene, bool gltf) {
     materialInfo.reserve(scene->mNumMaterials);
 
     // FBX "NormalMap" lands in NORMALS, "Bump" in HEIGHT; both are used as the normal map slot.
     std::vector<std::pair<aiTextureType, std::string>> textureTypes = {
-        {aiTextureType_DIFFUSE, "texture_diffuse"},
-        {aiTextureType_SPECULAR, "texture_specular"},
-        {aiTextureType_NORMALS, "texture_normal"},
-        {aiTextureType_HEIGHT, "texture_normal"},
-        {aiTextureType_AMBIENT, "texture_height"},
-        {aiTextureType_LIGHTMAP, "texture_ao"},
-        {aiTextureType_METALNESS, "texture_metallic"},
-        {aiTextureType_DIFFUSE_ROUGHNESS, "texture_roughness"},
-        {aiTextureType_AMBIENT_OCCLUSION, "texture_ao"},
-        {aiTextureType_EMISSIVE, "texture_emissive"}
-    };
+        {aiTextureType_DIFFUSE, "texture_diffuse"},      {aiTextureType_SPECULAR, "texture_specular"},
+        {aiTextureType_NORMALS, "texture_normal"},       {aiTextureType_HEIGHT, "texture_normal"},
+        {aiTextureType_AMBIENT, "texture_height"},       {aiTextureType_LIGHTMAP, "texture_ao"},
+        {aiTextureType_METALNESS, "texture_metallic"},   {aiTextureType_DIFFUSE_ROUGHNESS, "texture_roughness"},
+        {aiTextureType_AMBIENT_OCCLUSION, "texture_ao"}, {aiTextureType_EMISSIVE, "texture_emissive"}};
     // Assimp also lists a glTF packed metal/roughness map as metalness and roughness, and puts specular extension maps
     // in SPECULAR. Only the packed map belongs in the metal/roughness slot.
     if (gltf) {
-        textureTypes = {
-            {aiTextureType_DIFFUSE, "texture_diffuse"},
-            {aiTextureType_UNKNOWN, "texture_specular"},
-            {aiTextureType_NORMALS, "texture_normal"},
-            {aiTextureType_LIGHTMAP, "texture_ao"},
-            {aiTextureType_EMISSIVE, "texture_emissive"}
-        };
+        textureTypes = {{aiTextureType_DIFFUSE, "texture_diffuse"},
+                        {aiTextureType_UNKNOWN, "texture_specular"},
+                        {aiTextureType_NORMALS, "texture_normal"},
+                        {aiTextureType_LIGHTMAP, "texture_ao"},
+                        {aiTextureType_EMISSIVE, "texture_emissive"}};
     }
 
     for (unsigned int i = 0; i < scene->mNumMaterials; i++) {
@@ -354,7 +359,9 @@ void Model::populateTextures(const aiScene *scene, bool gltf) {
             aiString alphaMode;
             if (material->Get(AI_MATKEY_GLTF_ALPHAMODE, alphaMode) == aiReturn_SUCCESS) {
                 const std::string_view mode = alphaMode.C_Str();
-                info.alphaMode = mode == "BLEND" ? AlphaMode::Blend : mode == "MASK" ? AlphaMode::Mask : AlphaMode::Opaque;
+                info.alphaMode = mode == "BLEND"  ? AlphaMode::Blend
+                                 : mode == "MASK" ? AlphaMode::Mask
+                                                  : AlphaMode::Opaque;
             }
             material->Get(AI_MATKEY_GLTF_ALPHACUTOFF, info.alphaCutoff);
             int twoSided = 0;
@@ -386,7 +393,7 @@ void Model::populateTextures(const aiScene *scene, bool gltf) {
             for (uint32_t slot = 0; slot < indices.size(); slot++) {
                 info.textureIndices.push_back(indices[slot]);
                 info.textureFileTypes.push_back(typeName);
-                info.textureSamplers.push_back(gltf ? gltfSampler(*material, assimpType, slot) : SamplerDesc {});
+                info.textureSamplers.push_back(gltf ? gltfSampler(*material, assimpType, slot) : SamplerDesc{});
             }
         }
 
@@ -415,7 +422,8 @@ std::string Model::resolveTexturePath(const std::string& assimpPath) const {
     return candidates[0].lexically_normal().string();
 }
 
-std::vector<uint32_t> Model::loadMaterialTextures(const aiScene *scene, const aiMaterial *material, aiTextureType type) {
+std::vector<uint32_t> Model::loadMaterialTextures(const aiScene* scene, const aiMaterial* material,
+                                                  aiTextureType type) {
     std::vector<uint32_t> indicesOut;
 
     auto numTextures = material->GetTextureCount(type);

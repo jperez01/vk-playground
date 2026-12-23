@@ -9,13 +9,13 @@
 
 // Vulkan objects an UploadBatch records and submits with. Owned by VulkanEngine.
 struct UploadContext {
-    VkDevice device { VK_NULL_HANDLE };
-    VmaAllocator allocator { VK_NULL_HANDLE };
-    VkQueue queue { VK_NULL_HANDLE };
-    VkCommandPool commandPool { VK_NULL_HANDLE };
-    VkCommandBuffer commandBuffer { VK_NULL_HANDLE };
-    VkFence fence { VK_NULL_HANDLE };
-    bool batchOpen { false };
+    VkDevice device{VK_NULL_HANDLE};
+    VmaAllocator allocator{VK_NULL_HANDLE};
+    VkQueue queue{VK_NULL_HANDLE};
+    VkCommandPool commandPool{VK_NULL_HANDLE};
+    VkCommandBuffer commandBuffer{VK_NULL_HANDLE};
+    VkFence fence{VK_NULL_HANDLE};
+    bool batchOpen{false};
 };
 
 class UploadBatch {
@@ -33,5 +33,5 @@ private:
     UploadContext& context;
     VkCommandBuffer cmd;
     std::vector<AllocatedBuffer> stagingBuffers;
-    bool submitted { false };
+    bool submitted{false};
 };

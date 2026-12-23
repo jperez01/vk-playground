@@ -14,6 +14,6 @@ public:
     void record(VkCommandBuffer cmd, VkDescriptorSet globalDescriptor) const;
 
 private:
-    VkPipeline pipeline_ { VK_NULL_HANDLE };
-    VkPipelineLayout pipelineLayout_ { VK_NULL_HANDLE };
+    VkPipeline pipeline_{VK_NULL_HANDLE};
+    VkPipelineLayout pipelineLayout_{VK_NULL_HANDLE};
 };

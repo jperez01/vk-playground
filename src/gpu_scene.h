@@ -24,17 +24,17 @@
 // GpuScene::objects() and its index in the device-local object buffer; draws pass it as firstInstance.
 // Surfaces of one MeshNode are contiguous (see NodeObjectRange). Rebuilt only when the scene structure changes.
 struct GpuSceneObject {
-    const Node* node;              // owning node; the scene keeps it alive until the next rebuild
+    const Node* node;  // owning node; the scene keeps it alive until the next rebuild
     MaterialPipeline* pipeline;
     VkBuffer indexBuffer;
     uint32_t indexCount;
     uint32_t firstIndex;
     bool transparent;
-    Bounds bounds;                 // local space
+    Bounds bounds;  // local space
     VkDeviceAddress materialAddress;
     VkDeviceAddress vertexAddress;
-    glm::mat4 world;               // cached node->worldTransform; refreshed when the object is dirty
-    learning::WorldBounds worldBounds; // CPU culling cache; refreshed together with world
+    glm::mat4 world;                    // cached node->worldTransform; refreshed when the object is dirty
+    learning::WorldBounds worldBounds;  // CPU culling cache; refreshed together with world
 };
 
 struct NodeObjectRange {
@@ -48,8 +48,8 @@ struct NodeObjectRange {
 struct GpuDrawRun {
     MaterialPipeline* pipeline;
     VkBuffer indexBuffer;
-    uint32_t start;            // first record of the run
-    uint32_t length;           // records in the run
+    uint32_t start;   // first record of the run
+    uint32_t length;  // records in the run
 };
 
 // (squared view distance, object id), sorted far to near by sortFarToNear.
@@ -60,8 +60,8 @@ using DistanceKeys = std::vector<std::pair<float, uint32_t>>;
 uint32_t appendToRun(std::vector<GpuDrawRun>& runs, const GpuSceneObject& o, uint32_t index);
 
 // Far-to-near order by squared distance from the camera to each object's world-space origin.
-void sortFarToNear(std::span<const uint32_t> ids, const std::vector<GpuSceneObject>& objects,
-    glm::vec3 cameraPos, DistanceKeys& keys);
+void sortFarToNear(std::span<const uint32_t> ids, const std::vector<GpuSceneObject>& objects, glm::vec3 cameraPos,
+                   DistanceKeys& keys);
 
 class GpuScene {
 public:
@@ -71,7 +71,8 @@ public:
 
     // Rebuilds the table, runs and persistent buffers from `scenes`, recording the uploads into `cmd`. Frames already
     // in flight keep the old buffers (released through the deletion queue); every frame slot must rebind
-    // objectBuffer()/cullDataBuffer()/opaqueWorkBuffer() (GpuCuller::resizeSlot, object binding) before it next records.
+    // objectBuffer()/cullDataBuffer()/opaqueWorkBuffer() (GpuCuller::resizeSlot, object binding) before it next
+    // records.
     void rebuild(const SceneMap& scenes, VkCommandBuffer cmd);
 
     // Marks every object of `node` and its descendants for re-upload of world/normal matrices.
@@ -112,13 +113,13 @@ private:
     std::vector<GPUCullWorkItem> buildOpaqueWork();
     void uploadPersistentBuffers(VkCommandBuffer cmd, std::span<const GPUCullWorkItem> opaqueWork);
 
-    VmaAllocator allocator_ { VK_NULL_HANDLE };
+    VmaAllocator allocator_{VK_NULL_HANDLE};
 
     std::vector<GpuSceneObject> objects_;
     std::unordered_map<const Node*, NodeObjectRange> nodeObjectRanges_;
-    std::vector<uint8_t> dirtyFlags_; // per object id; dedupes dirtyIds_
+    std::vector<uint8_t> dirtyFlags_;  // per object id; dedupes dirtyIds_
     std::vector<uint32_t> dirtyIds_;
-    std::vector<VkBufferCopy> copyRegions_; // scratch for flushDirty, reused across frames
+    std::vector<VkBufferCopy> copyRegions_;  // scratch for flushDirty, reused across frames
 
     std::vector<GpuDrawRun> opaqueRuns_;
     std::vector<uint32_t> opaqueIds_;

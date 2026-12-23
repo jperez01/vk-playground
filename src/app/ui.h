@@ -10,13 +10,11 @@
 
 #include "vk_engine.h"
 
-namespace Editor
-{
-    void handleUi(VulkanEngine* engine, Camera& camera);
-    bool capturesPointer();
-}
+namespace Editor {
+void handleUi(VulkanEngine* engine, Camera& camera);
+bool capturesPointer();
+}  // namespace Editor
 
 std::optional<std::string> openFileDialog();
 
-
-#endif //UI_H
+#endif  // UI_H

@@ -8,15 +8,14 @@
 
 namespace {
 
-constexpr size_t kMaxEmissiveLights = 192;     // leaves room for authored lights under MAX_SCENE_LIGHTS
-constexpr float kEmissiveClusterMeters = 1.5f; // emissive surfaces closer than this merge into one light
+constexpr size_t kMaxEmissiveLights = 192;      // leaves room for authored lights under MAX_SCENE_LIGHTS
+constexpr float kEmissiveClusterMeters = 1.5f;  // emissive surfaces closer than this merge into one light
 constexpr float kEmissiveLightRangeMeters = 8.f;
 
 // Turns emissive surfaces into point lights so they light their surroundings, not just themselves. Each surface's
 // emission is its material's emissive color times the average emissive texel (read from the smallest DDS mip), times
 // its world-space area; nearby surfaces are merged and only the strongest clusters are kept.
-std::vector<SceneLight> generateEmissiveLights(const Model& model, const SceneImport& import)
-{
+std::vector<SceneLight> generateEmissiveLights(const Model& model, const SceneImport& import) {
     std::unordered_map<std::string, glm::vec3> textureAverages;
     std::vector<glm::vec3> materialRadiance(import.materials.size(), glm::vec3(0.f));
     for (size_t m = 0; m < import.materials.size(); m++) {
@@ -24,13 +23,15 @@ std::vector<SceneLight> generateEmissiveLights(const Model& model, const SceneIm
         const glm::vec3 factor(material.constants.emissiveFactors);
         if (glm::max(factor.x, glm::max(factor.y, factor.z)) <= 0.f) continue;
 
-        glm::vec3 average(1.f); // textures that cannot be read on the CPU count as white
+        glm::vec3 average(1.f);  // textures that cannot be read on the CPU count as white
         if (material.emissiveTexture.index >= 0) {
             const std::string& path = import.textures[material.emissiveTexture.index].filePath;
             auto cached = textureAverages.find(path);
             if (cached == textureAverages.end()) {
                 const auto color = path.empty() ? std::nullopt : ddsAverageLinearColor(path);
-                cached = textureAverages.emplace(path, color ? glm::vec3((*color)[0], (*color)[1], (*color)[2]) : glm::vec3(1.f)).first;
+                cached = textureAverages
+                             .emplace(path, color ? glm::vec3((*color)[0], (*color)[1], (*color)[2]) : glm::vec3(1.f))
+                             .first;
             }
             average = cached->second;
         }
@@ -38,10 +39,10 @@ std::vector<SceneLight> generateEmissiveLights(const Model& model, const SceneIm
     }
 
     struct Cluster {
-        glm::vec3 weightedPosition { 0.f };
-        glm::vec3 power { 0.f }; // emitted intensity per color channel, in file (meter) units
-        float weight { 0.f };
-        int32_t node { -1 }; // nearest common ancestor of the nodes that feed it
+        glm::vec3 weightedPosition{0.f};
+        glm::vec3 power{0.f};  // emitted intensity per color channel, in file (meter) units
+        float weight{0.f};
+        int32_t node{-1};  // nearest common ancestor of the nodes that feed it
     };
     std::unordered_map<uint64_t, Cluster> clusters;
     const float unitsPerMeter = model.unitsPerMeter;
@@ -52,8 +53,10 @@ std::vector<SceneLight> generateEmissiveLights(const Model& model, const SceneIm
     // Parents have lower indices than their children, so the higher of two indices is the one to move up.
     auto commonAncestor = [&](int32_t a, int32_t b) {
         while (a != b) {
-            if (a > b) a = import.nodes[a].parent;
-            else b = import.nodes[b].parent;
+            if (a > b)
+                a = import.nodes[a].parent;
+            else
+                b = import.nodes[b].parent;
         }
         return a;
     };
@@ -68,9 +71,12 @@ std::vector<SceneLight> generateEmissiveLights(const Model& model, const SceneIm
             double area = 0.0;
             glm::dvec3 centroid(0.0);
             for (uint32_t i = 0; i + 2 < surface.count; i += 3) {
-                const glm::vec3 p0(node.world * glm::vec4(import.vertices[import.indices[surface.startIndex + i]].position, 1.f));
-                const glm::vec3 p1(node.world * glm::vec4(import.vertices[import.indices[surface.startIndex + i + 1]].position, 1.f));
-                const glm::vec3 p2(node.world * glm::vec4(import.vertices[import.indices[surface.startIndex + i + 2]].position, 1.f));
+                const glm::vec3 p0(node.world *
+                                   glm::vec4(import.vertices[import.indices[surface.startIndex + i]].position, 1.f));
+                const glm::vec3 p1(
+                    node.world * glm::vec4(import.vertices[import.indices[surface.startIndex + i + 1]].position, 1.f));
+                const glm::vec3 p2(
+                    node.world * glm::vec4(import.vertices[import.indices[surface.startIndex + i + 2]].position, 1.f));
                 const double triangleArea = 0.5 * glm::length(glm::cross(p1 - p0, p2 - p0));
                 area += triangleArea;
                 centroid += triangleArea * glm::dvec3((p0 + p1 + p2) / 3.f);
@@ -83,10 +89,11 @@ std::vector<SceneLight> generateEmissiveLights(const Model& model, const SceneIm
             emissiveSurfaces++;
 
             const glm::ivec3 cell(glm::floor(position / cellSize));
-            const uint64_t key = (uint64_t(cell.x) & 0x1FFFFF) | ((uint64_t(cell.y) & 0x1FFFFF) << 21) | ((uint64_t(cell.z) & 0x1FFFFF) << 42);
+            const uint64_t key = (uint64_t(cell.x) & 0x1FFFFF) | ((uint64_t(cell.y) & 0x1FFFFF) << 21) |
+                                 ((uint64_t(cell.z) & 0x1FFFFF) << 42);
             Cluster& cluster = clusters[key];
-            cluster.node = cluster.weight > 0.f ? commonAncestor(cluster.node, static_cast<int32_t>(n))
-                : static_cast<int32_t>(n);
+            cluster.node =
+                cluster.weight > 0.f ? commonAncestor(cluster.node, static_cast<int32_t>(n)) : static_cast<int32_t>(n);
             cluster.weightedPosition += position * weight;
             cluster.power += power;
             cluster.weight += weight;
@@ -120,16 +127,15 @@ std::vector<SceneLight> generateEmissiveLights(const Model& model, const SceneIm
         lights.push_back(std::move(light));
     }
     if (!lights.empty()) {
-        std::cerr << "Generated " << lights.size() << " emissive lights from " << emissiveSurfaces << " emissive surfaces ("
-            << clusters.size() << " clusters)\n";
+        std::cerr << "Generated " << lights.size() << " emissive lights from " << emissiveSurfaces
+                  << " emissive surfaces (" << clusters.size() << " clusters)\n";
     }
     return lights;
 }
 
-} // namespace
+}  // namespace
 
-std::optional<SceneImport> importModel(const std::string& filePath)
-{
+std::optional<SceneImport> importModel(const std::string& filePath) {
     Model model(filePath);
     if (!model.loaded) return std::nullopt;
 
@@ -151,7 +157,7 @@ std::optional<SceneImport> importModel(const std::string& filePath)
         MeshImport meshImport;
         meshImport.name = mesh.name.empty() ? "mesh" + std::to_string(i) : mesh.name;
 
-        SurfaceImport surface {};
+        SurfaceImport surface{};
         surface.startIndex = (uint32_t)import.indices.size();
         surface.count = (uint32_t)mesh.indices.size();
         surface.material = (uint32_t)std::min<size_t>(mesh.materialIndex, materialCount - 1);
@@ -166,7 +172,7 @@ std::optional<SceneImport> importModel(const std::string& filePath)
             surface.bounds.origin = (mesh.boundsMax + mesh.boundsMin) / 2.f;
             surface.bounds.extents = (mesh.boundsMax - mesh.boundsMin) / 2.f;
         } else {
-            surface.bounds = Bounds { glm::vec3(0.f), glm::vec3(0.f) };
+            surface.bounds = Bounds{glm::vec3(0.f), glm::vec3(0.f)};
         }
 
         meshImport.surfaces.push_back(surface);
@@ -209,7 +215,7 @@ std::optional<SceneImport> importModel(const std::string& filePath)
             const std::string& type = info.textureFileTypes[t];
             const uint32_t textureIndex = info.textureIndices[t];
             const SamplerDesc& sampler = info.textureSamplers[t];
-            auto bind = [&](TextureRole role) { return MaterialTexture { bindTexture(textureIndex, role), sampler }; };
+            auto bind = [&](TextureRole role) { return MaterialTexture{bindTexture(textureIndex, role), sampler}; };
             if (type == "texture_diffuse" && material.colorTexture.index < 0) {
                 material.colorTexture = bind(TextureRole::Color);
             } else if (type == "texture_specular" && material.metalRoughTexture.index < 0) {
@@ -229,10 +235,12 @@ std::optional<SceneImport> importModel(const std::string& filePath)
         // One file reported as both metalness and roughness is a packed glTF-style map (G/B channels), not two
         // single-channel maps; sampling its R channel would be wrong, so it is ignored.
         if (metallicModelIndex >= 0 && metallicModelIndex != roughnessModelIndex) {
-            material.metallicTexture.index = bindTexture(static_cast<uint32_t>(metallicModelIndex), TextureRole::Scalar);
+            material.metallicTexture.index =
+                bindTexture(static_cast<uint32_t>(metallicModelIndex), TextureRole::Scalar);
         }
         if (roughnessModelIndex >= 0 && metallicModelIndex != roughnessModelIndex) {
-            material.roughnessTexture.index = bindTexture(static_cast<uint32_t>(roughnessModelIndex), TextureRole::Scalar);
+            material.roughnessTexture.index =
+                bindTexture(static_cast<uint32_t>(roughnessModelIndex), TextureRole::Scalar);
         }
     }
     for (size_t i = 0; i < import.materials.size(); i++) {
@@ -240,7 +248,8 @@ std::optional<SceneImport> importModel(const std::string& filePath)
         GPUGLTFMaterial& constants = material.constants;
         constants = {};
         constants.colorFactors = glm::vec4(1.f);
-        // Metalness defaults to a dielectric and roughness to 0.8 unless a map provides them; a map drives its channel at full scale.
+        // Metalness defaults to a dielectric and roughness to 0.8 unless a map provides them; a map drives its channel
+        // at full scale.
         const bool hasOrm = material.metalRoughTexture.index >= 0;
         const float metallicFactor = hasOrm || material.metallicTexture.index >= 0 ? 1.f : 0.f;
         const float roughnessFactor = hasOrm || material.roughnessTexture.index >= 0 ? 1.f : 0.8f;
@@ -273,8 +282,11 @@ std::optional<SceneImport> importModel(const std::string& filePath)
             }
         }
         if (gltf) constants.flags |= MATERIAL_FLAG_GLTF_MAPS;
-        // An emissive map with no emissive color (FBX often leaves it black) still has to show. In glTF black means off.
-        if (!gltf && material.emissiveTexture.index >= 0 && glm::max(emissive.x, glm::max(emissive.y, emissive.z)) <= 0.f) emissive = glm::vec3(1.f);
+        // An emissive map with no emissive color (FBX often leaves it black) still has to show. In glTF black means
+        // off.
+        if (!gltf && material.emissiveTexture.index >= 0 &&
+            glm::max(emissive.x, glm::max(emissive.y, emissive.z)) <= 0.f)
+            emissive = glm::vec3(1.f);
         constants.emissiveFactors = glm::vec4(emissive, alphaCutoff);
     }
 
@@ -284,7 +296,7 @@ std::optional<SceneImport> importModel(const std::string& filePath)
     import.unitsPerMeter = model.unitsPerMeter;
     std::vector<SceneLight> emissiveLights = generateEmissiveLights(model, import);
     import.lights.insert(import.lights.end(), std::make_move_iterator(emissiveLights.begin()),
-        std::make_move_iterator(emissiveLights.end()));
+                         std::make_move_iterator(emissiveLights.end()));
 
     return import;
 }

@@ -12,21 +12,19 @@
 
 #include "../shaders/gpu_shared.h"
 
-
-
 // forward declarations for RAII cleanup (defined in vk_deletion_queue.cpp)
 namespace vkutil {
-    void deferDestroyBuffer(VkBuffer buffer, VmaAllocation allocation);
-    void deferDestroyImage(VkImage image, VkImageView view, VmaAllocation allocation);
-}
+void deferDestroyBuffer(VkBuffer buffer, VmaAllocation allocation);
+void deferDestroyImage(VkImage image, VkImageView view, VmaAllocation allocation);
+}  // namespace vkutil
 
 // we will add our main reusable types here
 struct AllocatedImage {
-    VkImage image { VK_NULL_HANDLE };
-    VkImageView imageView { VK_NULL_HANDLE };
-    VmaAllocation allocation { VK_NULL_HANDLE };
-    VkExtent3D imageExtent { 0, 0, 0 };
-    VkFormat imageFormat { VK_FORMAT_UNDEFINED };
+    VkImage image{VK_NULL_HANDLE};
+    VkImageView imageView{VK_NULL_HANDLE};
+    VmaAllocation allocation{VK_NULL_HANDLE};
+    VkExtent3D imageExtent{0, 0, 0};
+    VkFormat imageFormat{VK_FORMAT_UNDEFINED};
 
     AllocatedImage() = default;
     ~AllocatedImage() {
@@ -38,7 +36,12 @@ struct AllocatedImage {
     AllocatedImage(const AllocatedImage&) = delete;
     AllocatedImage& operator=(const AllocatedImage&) = delete;
 
-    AllocatedImage(AllocatedImage&& other) noexcept : image(other.image), imageView(other.imageView), allocation(other.allocation), imageExtent(other.imageExtent), imageFormat(other.imageFormat) {
+    AllocatedImage(AllocatedImage&& other) noexcept
+        : image(other.image),
+          imageView(other.imageView),
+          allocation(other.allocation),
+          imageExtent(other.imageExtent),
+          imageFormat(other.imageFormat) {
         other.image = VK_NULL_HANDLE;
         other.imageView = VK_NULL_HANDLE;
         other.allocation = VK_NULL_HANDLE;
@@ -53,7 +56,7 @@ struct AllocatedImage {
             allocation = other.allocation;
             imageExtent = other.imageExtent;
             imageFormat = other.imageFormat;
-            
+
             other.image = VK_NULL_HANDLE;
             other.imageView = VK_NULL_HANDLE;
             other.allocation = VK_NULL_HANDLE;
@@ -63,10 +66,10 @@ struct AllocatedImage {
 };
 
 struct AllocatedBuffer {
-    VkBuffer buffer { VK_NULL_HANDLE };
-    VmaAllocation allocation { VK_NULL_HANDLE };
-    VkDeviceSize size {0}; // Requested size; info.size may be larger (VMA padding).
-	VmaAllocationInfo info {};
+    VkBuffer buffer{VK_NULL_HANDLE};
+    VmaAllocation allocation{VK_NULL_HANDLE};
+    VkDeviceSize size{0};  // Requested size; info.size may be larger (VMA padding).
+    VmaAllocationInfo info{};
 
     AllocatedBuffer() = default;
     ~AllocatedBuffer() {
@@ -78,7 +81,8 @@ struct AllocatedBuffer {
     AllocatedBuffer(const AllocatedBuffer&) = delete;
     AllocatedBuffer& operator=(const AllocatedBuffer&) = delete;
 
-    AllocatedBuffer(AllocatedBuffer&& other) noexcept : buffer(other.buffer), allocation(other.allocation), size(other.size), info(other.info) {
+    AllocatedBuffer(AllocatedBuffer&& other) noexcept
+        : buffer(other.buffer), allocation(other.allocation), size(other.size), info(other.info) {
         other.buffer = VK_NULL_HANDLE;
         other.allocation = VK_NULL_HANDLE;
     }
@@ -91,7 +95,7 @@ struct AllocatedBuffer {
             allocation = other.allocation;
             size = other.size;
             info = other.info;
-            
+
             other.buffer = VK_NULL_HANDLE;
             other.allocation = VK_NULL_HANDLE;
         }
@@ -99,15 +103,11 @@ struct AllocatedBuffer {
     }
 };
 
-enum class MaterialPass :uint8_t {
-    MainColor,
-    Transparent,
-    Other
-};
+enum class MaterialPass : uint8_t { MainColor, Transparent, Other };
 struct MaterialPipeline {
-	VkPipeline pipeline {};
-	VkPipelineLayout layout {};
-	VkCullModeFlags cullMode {}; // dynamic state, set when the material's draws are bound
+    VkPipeline pipeline{};
+    VkPipelineLayout layout{};
+    VkCullModeFlags cullMode{};  // dynamic state, set when the material's draws are bound
 };
 struct MaterialInstance {
     MaterialPipeline* pipeline;
@@ -117,7 +117,6 @@ struct MaterialInstance {
 
 // holds the resources needed for a mesh
 struct GPUMeshBuffers {
-
     AllocatedBuffer indexBuffer;
     AllocatedBuffer vertexBuffer;
     VkDeviceAddress vertexBufferAddress;
@@ -129,13 +128,14 @@ static_assert(sizeof(GPUCullData) == 32, "GPUCullData must stay 32 bytes; see gp
 static_assert(sizeof(GPUCullWorkItem) == 16, "four uints");
 static_assert(sizeof(GPUCullPushConstants) == 32, "four uints, one uint2, two uints");
 static_assert(sizeof(GPUCullStats) == 16, "four uints");
-static_assert(sizeof(VkDrawIndexedIndirectCommand) == 20, "indirect record is five 32-bit fields; the shader assumes this");
+static_assert(sizeof(VkDrawIndexedIndirectCommand) == 20,
+              "indirect record is five 32-bit fields; the shader assumes this");
 
-#define VK_CHECK(x)                                                     \
-    do {                                                                \
-        VkResult err = x;                                               \
-        if (err) {                                                      \
-             fmt::print("Detected Vulkan error: {}", string_VkResult(err)); \
-            abort();                                                    \
-        }                                                               \
+#define VK_CHECK(x)                                                        \
+    do {                                                                   \
+        VkResult err = x;                                                  \
+        if (err) {                                                         \
+            fmt::print("Detected Vulkan error: {}", string_VkResult(err)); \
+            abort();                                                       \
+        }                                                                  \
     } while (0)

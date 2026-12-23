@@ -4,14 +4,28 @@
 #include <optional>
 #include <vector>
 
-// Top-level passes are listed in recording order. CullDispatch is an optional subrange of Geometry, not a separate pass.
-enum class GpuPass : uint32_t { Shadow, ClusterCull, Geometry, DepthPyramid, LateGeometry, Bloom, Tonemap, Blit, Ui, CullDispatch, Count };
+// Top-level passes are listed in recording order. CullDispatch is an optional subrange of Geometry, not a separate
+// pass.
+enum class GpuPass : uint32_t {
+    Shadow,
+    ClusterCull,
+    Geometry,
+    DepthPyramid,
+    LateGeometry,
+    Bloom,
+    Tonemap,
+    Blit,
+    Ui,
+    CullDispatch,
+    Count
+};
 
 // Measures GPU time per pass with timestamp queries, one query range per frame in flight,
 // and wraps each pass in a debug-utils label for frame captures.
 class GpuProfiler {
 public:
-    void init(VkInstance instance, VkDevice device, VkPhysicalDevice gpu, uint32_t queueFamily, uint32_t framesInFlight);
+    void init(VkInstance instance, VkDevice device, VkPhysicalDevice gpu, uint32_t queueFamily,
+              uint32_t framesInFlight);
     void destroy(VkDevice device);
 
     // Call after the CPU has waited for this frame slot's previous submit.
@@ -39,17 +53,17 @@ private:
 
     uint32_t queryIndex(uint32_t frameSlot, GpuPass pass, bool isEnd) const;
 
-    bool timestampsSupported{ false };
-    VkQueryPool queryPool{ VK_NULL_HANDLE };
-    float timestampPeriod{ 0.f };
-    uint32_t validBits{ 0 };
+    bool timestampsSupported{false};
+    VkQueryPool queryPool{VK_NULL_HANDLE};
+    float timestampPeriod{0.f};
+    uint32_t validBits{0};
 
     std::vector<PendingQueries> pendingResults;
     std::array<float, FramePassCount> smoothedMs{};
     std::optional<float> cullMs;
-    float smoothedTotal{ 0.f };
-    bool hasSample{ false };
+    float smoothedTotal{0.f};
+    bool hasSample{false};
 
-    PFN_vkCmdBeginDebugUtilsLabelEXT beginLabel{ nullptr };
-    PFN_vkCmdEndDebugUtilsLabelEXT endLabel{ nullptr };
+    PFN_vkCmdBeginDebugUtilsLabelEXT beginLabel{nullptr};
+    PFN_vkCmdEndDebugUtilsLabelEXT endLabel{nullptr};
 };

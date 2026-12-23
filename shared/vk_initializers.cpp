@@ -1,8 +1,7 @@
 ﻿#include <vk_initializers.h>
 
 VkCommandPoolCreateInfo vkinit::commandPoolCreateInfo(uint32_t queueFamilyIndex,
-    VkCommandPoolCreateFlags flags /*= 0*/)
-{
+                                                      VkCommandPoolCreateFlags flags /*= 0*/) {
     VkCommandPoolCreateInfo info = {};
     info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     info.pNext = nullptr;
@@ -11,10 +10,7 @@ VkCommandPoolCreateInfo vkinit::commandPoolCreateInfo(uint32_t queueFamilyIndex,
     return info;
 }
 
-
-VkCommandBufferAllocateInfo vkinit::commandBufferAllocateInfo(
-    VkCommandPool pool, uint32_t count /*= 1*/)
-{
+VkCommandBufferAllocateInfo vkinit::commandBufferAllocateInfo(VkCommandPool pool, uint32_t count /*= 1*/) {
     VkCommandBufferAllocateInfo info = {};
     info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
     info.pNext = nullptr;
@@ -24,9 +20,8 @@ VkCommandBufferAllocateInfo vkinit::commandBufferAllocateInfo(
     info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     return info;
 }
-// 
-VkCommandBufferBeginInfo vkinit::commandBufferBeginInfo(VkCommandBufferUsageFlags flags /*= 0*/)
-{
+//
+VkCommandBufferBeginInfo vkinit::commandBufferBeginInfo(VkCommandBufferUsageFlags flags /*= 0*/) {
     VkCommandBufferBeginInfo info = {};
     info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     info.pNext = nullptr;
@@ -36,8 +31,7 @@ VkCommandBufferBeginInfo vkinit::commandBufferBeginInfo(VkCommandBufferUsageFlag
     return info;
 }
 
-VkFenceCreateInfo vkinit::fenceCreateInfo(VkFenceCreateFlags flags /*= 0*/)
-{
+VkFenceCreateInfo vkinit::fenceCreateInfo(VkFenceCreateFlags flags /*= 0*/) {
     VkFenceCreateInfo info = {};
     info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
     info.pNext = nullptr;
@@ -47,8 +41,7 @@ VkFenceCreateInfo vkinit::fenceCreateInfo(VkFenceCreateFlags flags /*= 0*/)
     return info;
 }
 
-VkSemaphoreCreateInfo vkinit::semaphoreCreateInfo(VkSemaphoreCreateFlags flags /*= 0*/)
-{
+VkSemaphoreCreateInfo vkinit::semaphoreCreateInfo(VkSemaphoreCreateFlags flags /*= 0*/) {
     VkSemaphoreCreateInfo info = {};
     info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
     info.pNext = nullptr;
@@ -56,33 +49,30 @@ VkSemaphoreCreateInfo vkinit::semaphoreCreateInfo(VkSemaphoreCreateFlags flags /
     return info;
 }
 
-VkSemaphoreSubmitInfo vkinit::semaphoreSubmitInfo(VkPipelineStageFlags2 stageMask, VkSemaphore semaphore)
-{
-	VkSemaphoreSubmitInfo submitInfo{};
-	submitInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-	submitInfo.pNext = nullptr;
-	submitInfo.semaphore = semaphore;
-	submitInfo.stageMask = stageMask;
-	submitInfo.deviceIndex = 0;
-	submitInfo.value = 1;
+VkSemaphoreSubmitInfo vkinit::semaphoreSubmitInfo(VkPipelineStageFlags2 stageMask, VkSemaphore semaphore) {
+    VkSemaphoreSubmitInfo submitInfo{};
+    submitInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+    submitInfo.pNext = nullptr;
+    submitInfo.semaphore = semaphore;
+    submitInfo.stageMask = stageMask;
+    submitInfo.deviceIndex = 0;
+    submitInfo.value = 1;
 
-	return submitInfo;
+    return submitInfo;
 }
 
-VkCommandBufferSubmitInfo vkinit::commandBufferSubmitInfo(VkCommandBuffer cmd)
-{
-	VkCommandBufferSubmitInfo info{};
-	info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
-	info.pNext = nullptr;
-	info.commandBuffer = cmd;
-	info.deviceMask = 0;
+VkCommandBufferSubmitInfo vkinit::commandBufferSubmitInfo(VkCommandBuffer cmd) {
+    VkCommandBufferSubmitInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
+    info.pNext = nullptr;
+    info.commandBuffer = cmd;
+    info.deviceMask = 0;
 
-	return info;
+    return info;
 }
 
 VkSubmitInfo2 vkinit::submitInfo(VkCommandBufferSubmitInfo* cmd, VkSemaphoreSubmitInfo* signalSemaphoreInfo,
-    VkSemaphoreSubmitInfo* waitSemaphoreInfo)
-{
+                                 VkSemaphoreSubmitInfo* waitSemaphoreInfo) {
     VkSubmitInfo2 info = {};
     info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
     info.pNext = nullptr;
@@ -98,9 +88,9 @@ VkSubmitInfo2 vkinit::submitInfo(VkCommandBufferSubmitInfo* cmd, VkSemaphoreSubm
 
     return info;
 }
-VkSubmitInfo2 vkinit::submitInfo(VkCommandBufferSubmitInfo* cmd, uint32_t signalSemaphoreInfoCount, VkSemaphoreSubmitInfo* signalSemaphoreInfo,
-    uint32_t waitSemaphoreInfoCount, VkSemaphoreSubmitInfo* waitSemaphoreInfo)
-{
+VkSubmitInfo2 vkinit::submitInfo(VkCommandBufferSubmitInfo* cmd, uint32_t signalSemaphoreInfoCount,
+                                 VkSemaphoreSubmitInfo* signalSemaphoreInfo, uint32_t waitSemaphoreInfoCount,
+                                 VkSemaphoreSubmitInfo* waitSemaphoreInfo) {
     VkSubmitInfo2 info = {};
     info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
     info.pNext = nullptr;
@@ -117,10 +107,9 @@ VkSubmitInfo2 vkinit::submitInfo(VkCommandBufferSubmitInfo* cmd, uint32_t signal
     return info;
 }
 
-VkPresentInfoKHR vkinit::presentInfo()
-{
+VkPresentInfoKHR vkinit::presentInfo() {
     VkPresentInfoKHR info = {};
-    info.sType =  VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+    info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
     info.pNext = 0;
 
     info.swapchainCount = 0;
@@ -132,10 +121,9 @@ VkPresentInfoKHR vkinit::presentInfo()
     return info;
 }
 
-VkRenderingAttachmentInfo vkinit::attachmentInfo(
-    VkImageView view, VkClearValue* clear ,VkImageLayout layout /*= VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL*/)
-{
-    VkRenderingAttachmentInfo colorAttachment {};
+VkRenderingAttachmentInfo vkinit::attachmentInfo(VkImageView view, VkClearValue* clear,
+                                                 VkImageLayout layout /*= VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL*/) {
+    VkRenderingAttachmentInfo colorAttachment{};
     colorAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
     colorAttachment.pNext = nullptr;
 
@@ -150,9 +138,8 @@ VkRenderingAttachmentInfo vkinit::attachmentInfo(
     return colorAttachment;
 }
 VkRenderingAttachmentInfo vkinit::depthAttachmentInfo(
-    VkImageView view, VkImageLayout layout /*= VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL*/)
-{
-    VkRenderingAttachmentInfo depthAttachment {};
+    VkImageView view, VkImageLayout layout /*= VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL*/) {
+    VkRenderingAttachmentInfo depthAttachment{};
     depthAttachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
     depthAttachment.pNext = nullptr;
 
@@ -165,13 +152,12 @@ VkRenderingAttachmentInfo vkinit::depthAttachmentInfo(
     return depthAttachment;
 }
 VkRenderingInfo vkinit::renderingInfo(VkExtent2D renderExtent, VkRenderingAttachmentInfo* colorAttachment,
-    VkRenderingAttachmentInfo* depthAttachment)
-{
-    VkRenderingInfo renderInfo {};
+                                      VkRenderingAttachmentInfo* depthAttachment) {
+    VkRenderingInfo renderInfo{};
     renderInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
     renderInfo.pNext = nullptr;
 
-    renderInfo.renderArea = VkRect2D { VkOffset2D { 0, 0 }, renderExtent };
+    renderInfo.renderArea = VkRect2D{VkOffset2D{0, 0}, renderExtent};
     renderInfo.layerCount = 1;
     renderInfo.colorAttachmentCount = 1;
     renderInfo.pColorAttachments = colorAttachment;
@@ -180,9 +166,8 @@ VkRenderingInfo vkinit::renderingInfo(VkExtent2D renderExtent, VkRenderingAttach
 
     return renderInfo;
 }
-VkImageSubresourceRange vkinit::imageSubresourceRange(VkImageAspectFlags aspectMask)
-{
-    VkImageSubresourceRange subImage {};
+VkImageSubresourceRange vkinit::imageSubresourceRange(VkImageAspectFlags aspectMask) {
+    VkImageSubresourceRange subImage{};
     subImage.aspectMask = aspectMask;
     subImage.baseMipLevel = 0;
     subImage.levelCount = VK_REMAINING_MIP_LEVELS;
@@ -192,10 +177,7 @@ VkImageSubresourceRange vkinit::imageSubresourceRange(VkImageAspectFlags aspectM
     return subImage;
 }
 
-
-
-VkImageCreateInfo vkinit::imageCreateInfo(VkFormat format, VkImageUsageFlags usageFlags, VkExtent3D extent)
-{
+VkImageCreateInfo vkinit::imageCreateInfo(VkFormat format, VkImageUsageFlags usageFlags, VkExtent3D extent) {
     VkImageCreateInfo info = {};
     info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     info.pNext = nullptr;
@@ -208,18 +190,17 @@ VkImageCreateInfo vkinit::imageCreateInfo(VkFormat format, VkImageUsageFlags usa
     info.mipLevels = 1;
     info.arrayLayers = 1;
 
-    //for MSAA. we will not be using it by default, so default it to 1 sample per pixel.
+    // for MSAA. we will not be using it by default, so default it to 1 sample per pixel.
     info.samples = VK_SAMPLE_COUNT_1_BIT;
 
-    //optimal tiling, which means the image is stored on the best gpu format
+    // optimal tiling, which means the image is stored on the best gpu format
     info.tiling = VK_IMAGE_TILING_OPTIMAL;
     info.usage = usageFlags;
 
     return info;
 }
 
-VkImageViewCreateInfo vkinit::imageViewCreateInfo(VkFormat format, VkImage image, VkImageAspectFlags aspectFlags)
-{
+VkImageViewCreateInfo vkinit::imageViewCreateInfo(VkFormat format, VkImage image, VkImageAspectFlags aspectFlags) {
     // build a image-view for the depth image to use for rendering
     VkImageViewCreateInfo info = {};
     info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
@@ -236,9 +217,8 @@ VkImageViewCreateInfo vkinit::imageViewCreateInfo(VkFormat format, VkImage image
 
     return info;
 }
-VkPipelineLayoutCreateInfo vkinit::pipelineLayoutCreateInfo()
-{
-    VkPipelineLayoutCreateInfo info {};
+VkPipelineLayoutCreateInfo vkinit::pipelineLayoutCreateInfo() {
+    VkPipelineLayoutCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     info.pNext = nullptr;
 
@@ -251,9 +231,9 @@ VkPipelineLayoutCreateInfo vkinit::pipelineLayoutCreateInfo()
     return info;
 }
 
-VkWriteDescriptorSet vkinit::imageDescriptorWrite(uint32_t binding, VkDescriptorType type, const VkDescriptorImageInfo* info)
-{
-    VkWriteDescriptorSet write {};
+VkWriteDescriptorSet vkinit::imageDescriptorWrite(uint32_t binding, VkDescriptorType type,
+                                                  const VkDescriptorImageInfo* info) {
+    VkWriteDescriptorSet write{};
     write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     write.dstBinding = binding;
     write.descriptorCount = 1;
@@ -263,10 +243,8 @@ VkWriteDescriptorSet vkinit::imageDescriptorWrite(uint32_t binding, VkDescriptor
 }
 
 VkPipelineShaderStageCreateInfo vkinit::pipelineShaderStageCreateInfo(VkShaderStageFlagBits stage,
-    VkShaderModule shaderModule,
-    const char * entry)
-{
-    VkPipelineShaderStageCreateInfo info {};
+                                                                      VkShaderModule shaderModule, const char* entry) {
+    VkPipelineShaderStageCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     info.pNext = nullptr;
 

@@ -4,11 +4,11 @@
 class Camera {
 public:
     glm::vec3 position;
-    float movementSpeed { 40.f }; // World units per second; adjusted in the Camera menu.
+    float movementSpeed{40.f};  // World units per second; adjusted in the Camera menu.
     // vertical rotation
-    float pitch { 0.f };
+    float pitch{0.f};
     // horizontal rotation
-    float yaw { 0.f };
+    float yaw{0.f};
 
     glm::mat4 getViewMatrix() const;
     glm::mat4 getRotationMatrix() const;
@@ -20,5 +20,5 @@ public:
     void update(float deltaSeconds);
 
 private:
-    bool forwardHeld { false }, backHeld { false }, leftHeld { false }, rightHeld { false };
+    bool forwardHeld{false}, backHeld{false}, leftHeld{false}, rightHeld{false};
 };

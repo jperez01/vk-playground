@@ -7,13 +7,13 @@
 namespace {
 struct GuidePushConstants {
     glm::mat4 inverseViewProjection;
-    glm::vec4 viewportMode; // width, height, mode (0 = grid, 1 = axes), unused
+    glm::vec4 viewportMode;  // width, height, mode (0 = grid, 1 = axes), unused
 };
 static_assert(sizeof(GuidePushConstants) == 80);
-}
+}  // namespace
 
-void EditorGuides::init(VkDevice device, VkDescriptorSetLayout sceneLayout, VkFormat colorFormat, VkFormat depthFormat)
-{
+void EditorGuides::init(VkDevice device, VkDescriptorSetLayout sceneLayout, VkFormat colorFormat,
+                        VkFormat depthFormat) {
     VkShaderModule vertex = VK_NULL_HANDLE;
     VkShaderModule fragment = VK_NULL_HANDLE;
     try {
@@ -54,9 +54,8 @@ void EditorGuides::init(VkDevice device, VkDescriptorSetLayout sceneLayout, VkFo
     vkDestroyShaderModule(device, fragment, nullptr);
 }
 
-void EditorGuides::draw(VkCommandBuffer cmd, VkDescriptorSet sceneDescriptor,
-    const glm::mat4& viewProjection, VkExtent2D extent) const
-{
+void EditorGuides::draw(VkCommandBuffer cmd, VkDescriptorSet sceneDescriptor, const glm::mat4& viewProjection,
+                        VkExtent2D extent) const {
     if (!showGrid && !showAxes) return;
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
@@ -72,7 +71,7 @@ void EditorGuides::draw(VkCommandBuffer cmd, VkDescriptorSet sceneDescriptor,
     vkCmdSetDepthCompareOp(cmd, VK_COMPARE_OP_GREATER_OR_EQUAL);
 
     GuidePushConstants push{glm::inverse(viewProjection),
-        glm::vec4(static_cast<float>(extent.width), static_cast<float>(extent.height), 0.f, 0.f)};
+                            glm::vec4(static_cast<float>(extent.width), static_cast<float>(extent.height), 0.f, 0.f)};
     const auto stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     if (showGrid) {
         vkCmdPushConstants(cmd, layout, stages, 0, sizeof(push), &push);
@@ -85,8 +84,7 @@ void EditorGuides::draw(VkCommandBuffer cmd, VkDescriptorSet sceneDescriptor,
     }
 }
 
-void EditorGuides::cleanup(VkDevice device)
-{
+void EditorGuides::cleanup(VkDevice device) {
     vkDestroyPipeline(device, pipeline, nullptr);
     vkDestroyPipelineLayout(device, layout, nullptr);
     pipeline = VK_NULL_HANDLE;

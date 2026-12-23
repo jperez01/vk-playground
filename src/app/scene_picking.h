@@ -13,7 +13,7 @@ namespace Editor {
 
 struct Ray {
     glm::vec3 origin;
-    glm::vec3 direction; // unit length
+    glm::vec3 direction;  // unit length
 };
 
 // Box in a node's local space.
@@ -25,7 +25,7 @@ struct LocalBox {
 // Ray through `mouse` (screen pixels) of the viewport rect, for the engine's Vulkan reversed-depth projection
 // (depth 1 at the camera, Y already flipped). `view` and `projection` are the matrices used for rendering.
 Ray viewportRay(glm::vec2 mouse, glm::vec2 rectPosition, glm::vec2 rectSize, const glm::mat4& view,
-    const glm::mat4& projection);
+                const glm::mat4& projection);
 
 // Distance along the ray at which it enters `box` placed by `world`. Returns nothing on a miss, when the ray
 // starts inside the box, or when `world` is not invertible.
@@ -37,4 +37,4 @@ const Node* pickNode(const GpuScene& scene, const Ray& ray);
 // Box around the surfaces of `node` and its descendants, in `node`'s space; nothing when there is no geometry.
 std::optional<LocalBox> nodeLocalBox(const Node& node);
 
-}
+}  // namespace Editor

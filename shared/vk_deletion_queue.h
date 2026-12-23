@@ -34,13 +34,13 @@ private:
     void destroy(const Entry& entry, VkDevice device, VmaAllocator allocator);
 
     std::deque<Entry> entries;
-    uint64_t pendingValue { 1 };
+    uint64_t pendingValue{1};
     std::mutex mutex;
 };
 
 namespace vkutil {
-    // RAII resources hand their handles to this queue. Set once by the engine after device creation.
-    void setDeletionQueue(DeletionQueue* queue);
-    void deferDestroyBuffer(VkBuffer buffer, VmaAllocation allocation);
-    void deferDestroyImage(VkImage image, VkImageView view, VmaAllocation allocation);
-}
+// RAII resources hand their handles to this queue. Set once by the engine after device creation.
+void setDeletionQueue(DeletionQueue* queue);
+void deferDestroyBuffer(VkBuffer buffer, VmaAllocation allocation);
+void deferDestroyImage(VkImage image, VkImageView view, VmaAllocation allocation);
+}  // namespace vkutil

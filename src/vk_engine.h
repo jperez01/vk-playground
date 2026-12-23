@@ -15,7 +15,7 @@
 #include <chrono>
 
 #include <vk_mem_alloc.h>
- 
+
 #include <camera.h>
 #include "cpu_draw_list.h"
 #include "scene.h"
@@ -34,16 +34,17 @@
 #include <vk_descriptors.h>
 #include <vk_pipelines.h>
 
-// View > Culling. Gpu replaces CPU visibility and opaque sorting; transparent sorting stays on the CPU (GpuCuller::prepare).
+// View > Culling. Gpu replaces CPU visibility and opaque sorting; transparent sorting stays on the CPU
+// (GpuCuller::prepare).
 enum class CullMode : uint8_t {
-    None, // every candidate surface is drawn (unculled reference)
-    Cpu,  // CPU frustum test per surface, one direct draw per visible surface
-    Gpu,  // compute shader decides visibility; indirect (count) draws
+    None,  // every candidate surface is drawn (unculled reference)
+    Cpu,   // CPU frustum test per surface, one direct draw per visible surface
+    Gpu,   // compute shader decides visibility; indirect (count) draws
 };
 
 struct FrameData {
-	VkSemaphore swapchainSemaphore;
-	uint64_t frameTimelineValue {0};
+    VkSemaphore swapchainSemaphore;
+    uint64_t frameTimelineValue{0};
     AllocatedBuffer sceneDataBuffer;
     AllocatedBuffer lightBuffer;
     AllocatedBuffer clusterBuffer;
@@ -55,14 +56,16 @@ struct FrameData {
 
 constexpr uint32_t MAX_GLOBAL_TEXTURES = 4096;
 
-
 // Fixed-size window of the most recent samples; mean and max are over the stored samples only.
 struct RollingStat {
     static constexpr size_t windowSize = 256;
 
-    void reset() { count = 0; next = 0; sum = 0.0; }
-    void push(float value)
-    {
+    void reset() {
+        count = 0;
+        next = 0;
+        sum = 0.0;
+    }
+    void push(float value) {
         if (count == windowSize) sum -= samples[next];
         samples[next] = value;
         sum += value;
@@ -70,45 +73,41 @@ struct RollingStat {
         if (count < windowSize) count++;
     }
     uint32_t sampleCount() const { return static_cast<uint32_t>(count); }
-    float mean() const
-    {
-        return count == 0 ? 0.f : static_cast<float>(sum / count);
-    }
-    float max() const
-    {
+    float mean() const { return count == 0 ? 0.f : static_cast<float>(sum / count); }
+    float max() const {
         float m = 0.f;
         for (size_t i = 0; i < count; i++) m = std::max(m, samples[i]);
         return m;
     }
 
 private:
-    std::array<float, windowSize> samples {};
-    size_t count { 0 };
-    size_t next { 0 };
-    double sum { 0.0 };
+    std::array<float, windowSize> samples{};
+    size_t count{0};
+    size_t next{0};
+    double sum{0.0};
 };
 
 // Imported lights are scaled per kind: file intensities differ by orders of magnitude between directional lights
 // (irradiance), point/spot lights (intensity at 1 m, scaled by the file's units squared) and emissive-surface lights.
 struct LightingSettings {
-    bool sunEnabled { true };         // the editor sun (sunlight color/direction); off leaves only scene lights
-    bool emissiveLights { true };     // point lights generated from emissive surfaces at import
-    float directionalScale { 0.005f };
-    float punctualScale { 0.00001f }; // point and spot
-    float emissiveScale { 25.f };     // emissive radiance is limited to ~1; real lamps are not
+    bool sunEnabled{true};      // the editor sun (sunlight color/direction); off leaves only scene lights
+    bool emissiveLights{true};  // point lights generated from emissive surfaces at import
+    float directionalScale{0.005f};
+    float punctualScale{0.00001f};  // point and spot
+    float emissiveScale{25.f};      // emissive radiance is limited to ~1; real lamps are not
 };
 
 struct PostSettings {
-    float exposure { 1.f };           // linear multiplier applied before tone mapping
-    uint32_t tonemapOperator { TONEMAP_ACES }; // TONEMAP_*
+    float exposure{1.f};                     // linear multiplier applied before tone mapping
+    uint32_t tonemapOperator{TONEMAP_ACES};  // TONEMAP_*
     BloomSettings bloom;
 };
 
 // The scene lights uploaded to the GPU this frame, in shader index order. Built once per frame by gatherLights(), so
 // the upload and the shadow caster's index can never disagree.
 struct UploadedLights {
-    std::vector<GPULight> lights;     // at most MAX_SCENE_LIGHTS
-    int firstDirectional { -1 };      // index into `lights`, -1 when there is none
+    std::vector<GPULight> lights;  // at most MAX_SCENE_LIGHTS
+    int firstDirectional{-1};      // index into `lights`, -1 when there is none
 };
 
 struct EngineStats {
@@ -117,16 +116,16 @@ struct EngineStats {
     int drawcallCount;
     float geometryRecordTime;
     // Rolling mean/max of geometryRecordTime over the last RollingStat::windowSize frames in the current mode.
-    float geometryRecordTimeAvg { 0.f };
-    float geometryRecordTimeMax { 0.f };
+    float geometryRecordTimeAvg{0.f};
+    float geometryRecordTimeMax{0.f};
     // vkCmdDraw* calls recorded this frame (distinct from drawcallCount, which counts visible surfaces).
-    uint32_t apiDrawCalls { 0 };
-    uint32_t geometryRecordSamples { 0 };
-    uint32_t candidateSurfaces { 0 };
-    uint32_t culledSurfaces { 0 };
-    uint32_t lateSurfaces { 0 };      // GPU culling: opaque surfaces only the late pass drew
-    uint32_t occludedSurfaces { 0 };  // GPU culling: surfaces in the frustum hidden by the depth pyramid
-    uint32_t enabledLights { 0 };     // enabled scene lights last frame, before the MAX_SCENE_LIGHTS cap
+    uint32_t apiDrawCalls{0};
+    uint32_t geometryRecordSamples{0};
+    uint32_t candidateSurfaces{0};
+    uint32_t culledSurfaces{0};
+    uint32_t lateSurfaces{0};      // GPU culling: opaque surfaces only the late pass drew
+    uint32_t occludedSurfaces{0};  // GPU culling: surfaces in the frustum hidden by the depth pyramid
+    uint32_t enabledLights{0};     // enabled scene lights last frame, before the MAX_SCENE_LIGHTS cap
 };
 
 class VulkanEngine;
@@ -139,8 +138,7 @@ struct MeshPipelines {
     MaterialPipeline blended;
     MaterialPipeline blendedTwoSided;
 
-    MaterialPipeline* select(bool blend, bool twoSided)
-    {
+    MaterialPipeline* select(bool blend, bool twoSided) {
         if (blend) return twoSided ? &blendedTwoSided : &blended;
         return twoSided ? &opaqueTwoSided : &opaque;
     }
@@ -151,31 +149,30 @@ struct MeshPipelines {
 
 class VulkanEngine {
 public:
-    int frameNumber { 0 };
+    int frameNumber{0};
 
-    VkExtent2D windowExtent { 1280, 720 };
+    VkExtent2D windowExtent{1280, 720};
 
-    struct SDL_Window* window { nullptr };
+    struct SDL_Window* window{nullptr};
 
     VkInstance instance;
     VkDebugUtilsMessengerEXT debug_messenger;
     VkPhysicalDevice chosenGPU;
     VkDevice device;
-    float maxSamplerAnisotropy { 0.f };
+    float maxSamplerAnisotropy{0.f};
 
     VkQueue graphicsQueue;
     uint32_t graphicsQueueFamily;
 
-    VkDescriptorPool imguiPool {VK_NULL_HANDLE};
+    VkDescriptorPool imguiPool{VK_NULL_HANDLE};
 
     FrameData frames[FRAME_OVERLAP];
 
     VkSurfaceKHR surface;
     VkSwapchainKHR swapchain;
     VkFormat swapchainImageFormat;
-	VkExtent2D swapchainExtent;
-	VkExtent2D drawExtent;
-
+    VkExtent2D swapchainExtent;
+    VkExtent2D drawExtent;
 
     DescriptorAllocator globalDescriptorAllocator;
 
@@ -186,65 +183,65 @@ public:
     std::vector<VkFence> swapchainPresentFences;
     std::vector<bool> swapchainPresentPending;
 
-    uint32_t globalTextureCount{ 0 };
-    std::map<std::pair<VkImageView, VkSampler>, int> globalTextureSlots; // slots shared through addGlobalTexture
+    uint32_t globalTextureCount{0};
+    std::map<std::pair<VkImageView, VkSampler>, int> globalTextureSlots;  // slots shared through addGlobalTexture
     struct FreeTextureSlot {
-        uint64_t retireValue; // timeline value after which no submit samples the slot
+        uint64_t retireValue;  // timeline value after which no submit samples the slot
         int slot;
     };
     std::deque<FreeTextureSlot> freeTextureSlots;
     int addGlobalTexture(VkImageView view, VkSampler sampler);
     // Takes an unused slot (no dedup) bound to `placeholder` in every frame set; retargetGlobalTexture swaps it later.
     int reserveGlobalTexture(VkImageView placeholder, VkSampler sampler);
-    // Call only while recording the current frame. Rewrites this frame's set now and the others when their frame begins.
+    // Call only while recording the current frame. Rewrites this frame's set now and the others when their frame
+    // begins.
     void retargetGlobalTexture(int slot, VkImageView view, VkSampler sampler);
     // Returns a reserved slot for reuse once the GPU has finished with it.
     void releaseGlobalTexture(int slot);
 
+    VmaAllocator allocator;  // vma lib allocator
 
-    VmaAllocator allocator; // vma lib allocator
-
-	VkDescriptorSetLayout gpuSceneDataDescriptorLayout;
+    VkDescriptorSetLayout gpuSceneDataDescriptorLayout;
 
     MeshPipelines meshPipelines;
     EditorGuides editorGuides;
-    CullMode cullMode { CullMode::Gpu };
-    bool occlusionCulling { true }; // GPU culling: test the late pass against the depth pyramid
+    CullMode cullMode{CullMode::Gpu};
+    bool occlusionCulling{true};  // GPU culling: test the late pass against the depth pyramid
     // Rolling window of total CPU geometry recording time (visibility work + draws) for the active culling mode.
     // Cleared when the mode changes so a window never mixes modes.
     RollingStat geometryRecordWindow;
-    CullMode geometryRecordMode { CullMode::Gpu };
-    std::chrono::steady_clock::duration geometryRecordElapsed {}; // this frame's CPU culling and draw recording so far
+    CullMode geometryRecordMode{CullMode::Gpu};
+    std::chrono::steady_clock::duration geometryRecordElapsed{};  // this frame's CPU culling and draw recording so far
 
     // draw resources
     AllocatedImage drawImage;
     AllocatedImage depthImage;
 
-	AllocatedImage postProcessingImage;
-	VkPipeline postProcessPipeline {VK_NULL_HANDLE};
-	VkPipelineLayout postProcessPipelineLayout {VK_NULL_HANDLE};
-	VkDescriptorSetLayout postProcessImageLayout {VK_NULL_HANDLE};
+    AllocatedImage postProcessingImage;
+    VkPipeline postProcessPipeline{VK_NULL_HANDLE};
+    VkPipelineLayout postProcessPipelineLayout{VK_NULL_HANDLE};
+    VkDescriptorSetLayout postProcessImageLayout{VK_NULL_HANDLE};
 
-	VkSemaphore timelineSemaphore {VK_NULL_HANDLE};
-	uint64_t timelineValue {0};
+    VkSemaphore timelineSemaphore{VK_NULL_HANDLE};
+    uint64_t timelineValue{0};
 
     DeletionQueue deletionQueue;
 
     UploadContext uploadContext;
 
-	AllocatedImage whiteImage;
-	AllocatedImage blackImage;
-	AllocatedImage greyImage;
-	AllocatedImage errorCheckerboardImage;
-	AllocatedImage flatNormalImage;
-	AllocatedImage neutralOrmImage;
+    AllocatedImage whiteImage;
+    AllocatedImage blackImage;
+    AllocatedImage greyImage;
+    AllocatedImage errorCheckerboardImage;
+    AllocatedImage flatNormalImage;
+    AllocatedImage neutralOrmImage;
 
-	VkSampler defaultSamplerLinear;
-	VkSampler defaultSamplerNearest;
-    std::map<SamplerDesc, VkSampler> materialSamplers; // those that differ from defaultSamplerLinear
+    VkSampler defaultSamplerLinear;
+    VkSampler defaultSamplerNearest;
+    std::map<SamplerDesc, VkSampler> materialSamplers;  // those that differ from defaultSamplerLinear
     // Samplers live until cleanup: a file can ask for only a few hundred distinct ones.
     VkSampler materialSampler(const SamplerDesc& desc);
-	
+
     GPUSceneData sceneData{};
     LightingSettings lighting;
     ShadowSettings shadows;
@@ -256,8 +253,8 @@ public:
     // initializes everything in the engine
     void init();
 
-	// run rendering code
-	void run(Camera& camera);
+    // run rendering code
+    void run(Camera& camera);
 
     // shuts down the engine
     void cleanup();
@@ -267,7 +264,7 @@ public:
 
     void drawGeometry(VkCommandBuffer cmd);
 
-	void handleImGui(Camera& camera);
+    void handleImGui(Camera& camera);
     bool resizeSwapchain();
 
     FrameData& getCurrentFrame();
@@ -283,13 +280,13 @@ public:
     // The GPU scene when it matches the loaded scenes, otherwise nullptr (a rebuild is pending).
     const GpuScene* pickableScene() const { return gpuSceneVersion == sceneStructureVersion ? &gpuScene : nullptr; }
 
-
     AssetStreamer assetStreamer;
 
     float renderScale = 1;
 
     bool resizeRequested{false};
-    VkPresentModeKHR presentMode { VK_PRESENT_MODE_FIFO_KHR };
+    VkPresentModeKHR presentMode{VK_PRESENT_MODE_FIFO_KHR};
+
 private:
     struct PendingTextureWrite {
         int slot;
@@ -300,11 +297,11 @@ private:
     void writeGlobalTexture(VkDescriptorSet set, int slot, VkImageView view, VkSampler sampler);
     void applyPendingTextureWrites(uint32_t slot);
 
-    uint64_t gpuSceneVersion { 0 }; // sceneStructureVersion the GPU scene was built for
-    std::array<uint64_t, FRAME_OVERLAP> slotSceneVersion {}; // gpuSceneVersion each slot's descriptors were written for
+    uint64_t gpuSceneVersion{0};                             // sceneStructureVersion the GPU scene was built for
+    std::array<uint64_t, FRAME_OVERLAP> slotSceneVersion{};  // gpuSceneVersion each slot's descriptors were written for
     // Bumped whenever a scene is loaded or replaced; draw() rebuilds the GPU scene on a mismatch.
     // Starts at 1 so the first frame builds it (gpuSceneVersion starts at 0).
-    uint64_t sceneStructureVersion { 1 };
+    uint64_t sceneStructureVersion{1};
 
     // Persistent object table and buffers, shared by the CPU and GPU draw paths.
     GpuScene gpuScene;
@@ -318,9 +315,11 @@ private:
     ClusterCullPass clusterCullPass;
     UploadedLights uploadedLights;
 
-    // Rebuilds the GpuScene and records its upload; frames in flight keep the old buffers and each slot rebinds on its turn.
+    // Rebuilds the GpuScene and records its upload; frames in flight keep the old buffers and each slot rebinds on its
+    // turn.
     void rebuildGpuScene(VkCommandBuffer cmd);
-    // Rebinds `slot`'s object and cull descriptors to the current GpuScene buffers if they are stale. The slot must be idle.
+    // Rebinds `slot`'s object and cull descriptors to the current GpuScene buffers if they are stale. The slot must be
+    // idle.
     void syncGpuSceneSlot(uint32_t slot);
     // Collects last stats, prepares and records the early cull for the current slot; returns the CPU time spent.
     std::chrono::steady_clock::duration recordGpuCulling(VkCommandBuffer cmd);
@@ -331,7 +330,8 @@ private:
     void drawLateGeometryGpuCulled(VkCommandBuffer cmd);
 
     void updateScene(const glm::mat4& viewMatrix);
-    // Builds this frame's uploaded light list, and from it the shadow caster and light count; call before updateShadowCascades.
+    // Builds this frame's uploaded light list, and from it the shadow caster and light count; call before
+    // updateShadowCascades.
     void gatherLights();
     bool beginFrame(uint32_t& swapchainImageIndex);
     VkCommandBuffer beginCommandBuffer();
@@ -357,7 +357,7 @@ private:
     void initCommands();
 
     void initPipelines();
-	void initPostProcessPipeline();
+    void initPostProcessPipeline();
     void initShadowResources();
     void updateShadowCascades();
     void recordShadowPass(VkCommandBuffer cmd);
@@ -368,7 +368,6 @@ private:
     void initDescriptors();
 
     void initSyncStructures();
-
 
     void initImGui();
 
