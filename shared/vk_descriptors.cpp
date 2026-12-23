@@ -54,15 +54,7 @@ void DescriptorAllocator::initPool(VkDevice device, uint32_t maxSets, std::span<
 	vkCreateDescriptorPool(device, &pool_info, nullptr, &pool);
 }
 
-void DescriptorAllocator::clearDescriptors(VkDevice device)
-{
-    vkResetDescriptorPool(device, pool, 0);
-}
 
-void DescriptorAllocator::destroyPool(VkDevice device)
-{
-    vkDestroyDescriptorPool(device,pool,nullptr);
-}
 VkDescriptorSet DescriptorAllocator::allocate(VkDevice device, VkDescriptorSetLayout layout)
 {
     VkDescriptorSetAllocateInfo allocInfo = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};

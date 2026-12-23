@@ -185,7 +185,6 @@ public:
     // Call only while recording the current frame. Rewrites this frame's set now and the others when their frame begins.
     void retargetGlobalTexture(int slot, VkImageView view, VkSampler sampler);
     void forgetGlobalTexture(VkImageView view);
-    void forgetGlobalSampler(VkSampler sampler);
 
 
     VmaAllocator allocator; // vma lib allocator
@@ -273,7 +272,6 @@ public:
 
     bool resizeRequested{false};
     VkPresentModeKHR presentMode { VK_PRESENT_MODE_FIFO_KHR };
-    bool freezeRendering{false};
 private:
     struct PendingTextureWrite {
         int slot;

@@ -9,19 +9,13 @@ namespace {
 void DeletionQueue::pushBuffer(VkBuffer buffer, VmaAllocation allocation)
 {
     std::lock_guard lock(mutex);
-    entries.push_back({ pendingValue, buffer, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, allocation });
+    entries.push_back({ pendingValue, buffer, VK_NULL_HANDLE, VK_NULL_HANDLE, allocation });
 }
 
 void DeletionQueue::pushImage(VkImage image, VkImageView view, VmaAllocation allocation)
 {
     std::lock_guard lock(mutex);
-    entries.push_back({ pendingValue, VK_NULL_HANDLE, image, view, VK_NULL_HANDLE, allocation });
-}
-
-void DeletionQueue::pushSampler(VkSampler sampler)
-{
-    std::lock_guard lock(mutex);
-    entries.push_back({ pendingValue, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, sampler, VK_NULL_HANDLE });
+    entries.push_back({ pendingValue, VK_NULL_HANDLE, image, view, allocation });
 }
 
 void DeletionQueue::setPendingValue(uint64_t value)
@@ -59,9 +53,6 @@ void DeletionQueue::destroy(const Entry& entry, VkDevice device, VmaAllocator al
     if (entry.buffer != VK_NULL_HANDLE) {
         vmaDestroyBuffer(allocator, entry.buffer, entry.allocation);
     }
-    if (entry.sampler != VK_NULL_HANDLE) {
-        vkDestroySampler(device, entry.sampler, nullptr);
-    }
 }
 
 namespace vkutil {
@@ -80,11 +71,5 @@ namespace vkutil {
     {
         assert(activeQueue);
         activeQueue->pushImage(image, view, allocation);
-    }
-
-    void deferDestroySampler(VkSampler sampler)
-    {
-        assert(activeQueue);
-        activeQueue->pushSampler(sampler);
     }
 }

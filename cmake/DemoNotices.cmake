@@ -48,7 +48,6 @@ _demo_notice_copy("${PROJECT_SOURCE_DIR}/third_party/SDL/src/video/yuv2rgb/LICEN
 # Select HIDAPI's permissive BSD alternative (not its optional GPL alternative).
 _demo_notice_copy("${PROJECT_SOURCE_DIR}/third_party/SDL/src/hidapi/LICENSE-bsd.txt" "SDL2-hidapi.txt")
 _demo_notice_copy("${PROJECT_SOURCE_DIR}/third_party/fmt/LICENSE.rst" "fmt.txt")
-_demo_notice_copy("${PROJECT_SOURCE_DIR}/third_party/fastgltf/LICENSE.md" "fastgltf.txt")
 _demo_notice_copy("${PROJECT_SOURCE_DIR}/third_party/ImGuizmo/LICENSE" "ImGuizmo.txt")
 _demo_notice_copy("${PROJECT_SOURCE_DIR}/third_party/ImViewGuizmo/LICENSE" "ImViewGuizmo.txt")
 _demo_notice_extract("${PROJECT_SOURCE_DIR}/third_party/SDL/src/libm/e_atan2.c"
@@ -60,8 +59,6 @@ _demo_notice_extract("${PROJECT_SOURCE_DIR}/third_party/vkbootstrap/VkBootstrapD
     "vk-bootstrap-dispatch.txt" "/*" "*/")
 _demo_notice_extract("${PROJECT_SOURCE_DIR}/third_party/vma/vk_mem_alloc.h"
     "VulkanMemoryAllocator.txt" "// Copyright" "// THE SOFTWARE.")
-_demo_notice_extract("${PROJECT_SOURCE_DIR}/third_party/volk/volk.h"
-    "volk.txt" "/**\n * Copyright (c) 2018-2019 Arseny Kapoulkine" "*/")
 _demo_notice_extract("${PROJECT_SOURCE_DIR}/third_party/glm/glm/ext/scalar_ulp.inl"
     "glm-SunPro.txt" "/// Copyright" "/// is preserved.")
 
@@ -71,40 +68,25 @@ foreach(header IN ITEMS stb_image/stb_image.h imgui/imstb_rectpack.h imgui/imstb
         "${name}.txt" "ALTERNATIVE A - MIT License" "*/")
 endforeach()
 
-_demo_notice_extract("${PROJECT_SOURCE_DIR}/third_party/fastgltf/deps/simdjson/simdjson.cpp"
-    "simdjson-pytorch.txt" "/* From\nhttps://github.com/endorno/pytorch/" "*/")
-_demo_notice_extract("${PROJECT_SOURCE_DIR}/third_party/fastgltf/deps/simdjson/simdjson.cpp"
-    "simdjson-string-view-lite-attribution.txt" "// Copyright 2017-2020 by Martin Moene" "// (See accompanying file LICENSE.txt or copy at http://www.boost.org/LICENSE_1_0.txt)")
-# Keep the Loitsch attribution embedded in the number parser as well as the
-# complete Apache license supplied by simdjson's matching upstream release.
-_demo_notice_extract("${PROJECT_SOURCE_DIR}/third_party/fastgltf/deps/simdjson/simdjson.cpp"
-    "simdjson-number-parser-attribution.txt" "The code is distributed under the MIT license, Copyright (c) 2009 Florian" "*/")
 
 # Missing vendored notices, downloaded once and checked in verbatim. These are
 # immutable source URLs, documentation only: configure/install NEVER use network.
 # ImGui imgui.h identifies 1.92.2 WIP; imgui.cpp has the same 2014-2025 copyright
-# as this 1.92.2 release notice. GLM setup.hpp identifies 0.9.9.7; simdjson.h 3.3.0.
+# as this 1.92.2 release notice. GLM setup.hpp identifies 0.9.9.7.
 # imgui-LICENSE.txt:
 # https://raw.githubusercontent.com/ocornut/imgui/2b24f5fa71d124de108da54d9da49ea3049dc91e/LICENSE.txt
 # glm-copying.txt:
 # https://raw.githubusercontent.com/g-truc/glm/13724cfae64a8b5313d1cabc9a963d2c9dbeda12/copying.txt
-# simdjson-LICENSE.txt:
-# https://raw.githubusercontent.com/simdjson/simdjson/1875ed65503a2ea9cc4010581bb0fe2a4c40b5bc/LICENSE
-# string-view-lite-LICENSE.txt (Boost 1.0 text referenced by the embedded notice):
-# https://raw.githubusercontent.com/martinmoene/string-view-lite/7b1867b7c08f9ac010fb8b9dae79ff8c8359bafb/LICENSE.txt
 # proggyclean-LICENSE.txt (original notice mirrored with the unmodified font):
 # https://raw.githubusercontent.com/chrissimpkins/codeface/102cca6b53b374ed11e53f8daa0b969c4b5e2859/fonts/proggy-clean/license.txt
 # Vulkan-Headers v1.4.350, for SDK header references to otherwise missing licenses:
 # https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/8864cdc896bbc2a9b6eb36b3218fc9ef57908d77/LICENSE.md
 # https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/8864cdc896bbc2a9b6eb36b3218fc9ef57908d77/LICENSES/Apache-2.0.txt
 # https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/8864cdc896bbc2a9b6eb36b3218fc9ef57908d77/LICENSES/MIT.txt
-# simdjson-grisu-LICENSE.txt (MIT notice for the attributed JSON/Grisu2 code):
-# https://raw.githubusercontent.com/nlohmann/json/bc889afb4c5bf1c0d8ee29ef35eaaf4c8bef8a5d/docs/mkdocs/docs/home/license.md
 # Scene provenance is recorded in demo-scene-attribution.txt; exact CC0 notice:
 # https://raw.githubusercontent.com/anishthite/cc0-models-Polygonal-Mind/56db2d4088512531a070d0bf3eb9d284d077528d/License.md
 # Microsoft-runtime.txt identifies the separately licensed release redist.
-foreach(notice IN ITEMS imgui-LICENSE.txt glm-copying.txt simdjson-LICENSE.txt simdjson-grisu-LICENSE.txt
-        string-view-lite-LICENSE.txt proggyclean-LICENSE.txt
+foreach(notice IN ITEMS imgui-LICENSE.txt glm-copying.txt proggyclean-LICENSE.txt
         demo-scene-CC0.txt demo-scene-attribution.txt Microsoft-runtime.txt
         vulkan-headers-LICENSE.txt vulkan-headers-LICENSES-Apache-2.0.txt
         vulkan-headers-LICENSES-MIT.txt)

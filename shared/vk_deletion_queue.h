@@ -14,7 +14,6 @@ class DeletionQueue {
 public:
     void pushBuffer(VkBuffer buffer, VmaAllocation allocation);
     void pushImage(VkImage image, VkImageView view, VmaAllocation allocation);
-    void pushSampler(VkSampler sampler);
 
     // Timeline value the next queue submit will signal; new entries wait for it.
     void setPendingValue(uint64_t value);
@@ -29,7 +28,6 @@ private:
         VkBuffer buffer;
         VkImage image;
         VkImageView view;
-        VkSampler sampler;
         VmaAllocation allocation;
     };
 
@@ -45,5 +43,4 @@ namespace vkutil {
     void setDeletionQueue(DeletionQueue* queue);
     void deferDestroyBuffer(VkBuffer buffer, VmaAllocation allocation);
     void deferDestroyImage(VkImage image, VkImageView view, VmaAllocation allocation);
-    void deferDestroySampler(VkSampler sampler);
 }

@@ -104,24 +104,24 @@ void VulkanEngine::initDefaultData() {
 	//3 default textures, white, grey, black. 1 pixel each
 	uint32_t white = glm::packUnorm4x8(glm::vec4(1, 1, 1, 1));
 	whiteImage = batch.uploadImage((void*)&white, VkExtent3D{ 1, 1, 1 }, VK_FORMAT_R8G8B8A8_UNORM,
-		VK_IMAGE_USAGE_SAMPLED_BIT, false);
+		VK_IMAGE_USAGE_SAMPLED_BIT);
 
 	uint32_t grey = glm::packUnorm4x8(glm::vec4(0.66f, 0.66f, 0.66f, 1));
 	greyImage = batch.uploadImage((void*)&grey, VkExtent3D{ 1, 1, 1 }, VK_FORMAT_R8G8B8A8_UNORM,
-		VK_IMAGE_USAGE_SAMPLED_BIT, false);
+		VK_IMAGE_USAGE_SAMPLED_BIT);
 
 	uint32_t flatNormal = glm::packUnorm4x8(glm::vec4(0.5f, 0.5f, 1.f, 1.f));
 	flatNormalImage = batch.uploadImage((void*)&flatNormal, VkExtent3D{ 1, 1, 1 }, VK_FORMAT_R8G8B8A8_UNORM,
-		VK_IMAGE_USAGE_SAMPLED_BIT, false);
+		VK_IMAGE_USAGE_SAMPLED_BIT);
 
 	// occlusion 1, roughness 1, metal 0
 	uint32_t neutralOrm = glm::packUnorm4x8(glm::vec4(1.f, 1.f, 0.f, 1.f));
 	neutralOrmImage = batch.uploadImage((void*)&neutralOrm, VkExtent3D{ 1, 1, 1 }, VK_FORMAT_R8G8B8A8_UNORM,
-		VK_IMAGE_USAGE_SAMPLED_BIT, false);
+		VK_IMAGE_USAGE_SAMPLED_BIT);
 
 	uint32_t black = glm::packUnorm4x8(glm::vec4(0, 0, 0, 0));
 	blackImage = batch.uploadImage((void*)&black, VkExtent3D{ 1, 1, 1 }, VK_FORMAT_R8G8B8A8_UNORM,
-		VK_IMAGE_USAGE_SAMPLED_BIT, false);
+		VK_IMAGE_USAGE_SAMPLED_BIT);
 
 	//checkerboard image
 	uint32_t magenta = glm::packUnorm4x8(glm::vec4(1, 0, 1, 1));
@@ -133,7 +133,7 @@ void VulkanEngine::initDefaultData() {
 	}
 
 	errorCheckerboardImage = batch.uploadImage(pixels.data(), VkExtent3D{ 16, 16, 1 }, VK_FORMAT_R8G8B8A8_UNORM,
-		VK_IMAGE_USAGE_SAMPLED_BIT, false);
+		VK_IMAGE_USAGE_SAMPLED_BIT);
 	batch.submitAndWait();
 
 	VkSamplerCreateInfo sampl = { .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
@@ -1609,9 +1609,4 @@ void VulkanEngine::forgetGlobalTexture(VkImageView view)
     for (auto& pending : pendingTextureWrites) {
         std::erase_if(pending, [view](const PendingTextureWrite& write) { return write.view == view; });
     }
-}
-
-void VulkanEngine::forgetGlobalSampler(VkSampler sampler)
-{
-    std::erase_if(globalTextureSlots, [sampler](const auto& entry) { return entry.first.second == sampler; });
 }

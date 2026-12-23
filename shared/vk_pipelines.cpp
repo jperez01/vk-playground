@@ -192,19 +192,6 @@ void PipelineBuilder::setDepthOnly()
     renderInfo.pColorAttachmentFormats = nullptr;
 }
 
-void PipelineBuilder::disableDepthTest()
-{
-    depthStencil.depthTestEnable = VK_FALSE;
-    depthStencil.depthWriteEnable = VK_FALSE;
-    depthStencil.depthCompareOp = VK_COMPARE_OP_NEVER;
-    depthStencil.depthBoundsTestEnable = VK_FALSE;
-    depthStencil.stencilTestEnable = VK_FALSE;
-    depthStencil.front = {};
-    depthStencil.back = {};
-    depthStencil.minDepthBounds = 0.f;
-    depthStencil.maxDepthBounds = 1.f;
-}
-
 void PipelineBuilder::enableDepthTest(bool depthWriteEnable, VkCompareOp op)
 {
     depthStencil.depthTestEnable = VK_TRUE;

@@ -44,8 +44,6 @@ public:
 
     DepthPyramidBinding binding(uint32_t slot, VkExtent2D drawExtent) const;
 
-    bool enabled() const { return enabled_; }
-
 private:
     struct Target {
         AllocatedImage image;

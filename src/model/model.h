@@ -34,7 +34,6 @@ struct MeshInstance {
 
 struct TextureRef {
     std::string path;                    // resolved file path, or overallPath + embedded name
-    std::string type;                    // type name of the first material reference ("texture_diffuse", ...)
     std::vector<unsigned char> encoded;  // embedded compressed bytes (aiTexture mHeight == 0)
     std::vector<unsigned char> rgba;     // embedded raw texels as RGBA8 (aiTexture mHeight != 0)
     uint32_t width { 0 }, height { 0 };
@@ -68,7 +67,7 @@ private:
     void populateTextures(const aiScene* scene);
 
     std::string resolveTexturePath(const std::string& assimpPath) const;
-    std::vector<uint32_t> loadMaterialTextures(const aiScene *scene, const aiMaterial *material, aiTextureType type, std::string typeName);
+    std::vector<uint32_t> loadMaterialTextures(const aiScene *scene, const aiMaterial *material, aiTextureType type);
 };
 
 

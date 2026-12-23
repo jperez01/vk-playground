@@ -242,7 +242,7 @@ void Model::populateTextures(const aiScene *scene) {
             info.emissive = glm::max(glm::vec3(emissive.r, emissive.g, emissive.b), glm::vec3(0.f));
         }
         for (auto& [assimpType, typeName] : textureTypes) {
-            auto indices = loadMaterialTextures(scene, material, assimpType, typeName);
+            auto indices = loadMaterialTextures(scene, material, assimpType);
             for (uint32_t index : indices) {
                 info.textureIndices.push_back(index);
                 info.textureFileTypes.push_back(typeName);
@@ -274,8 +274,7 @@ std::string Model::resolveTexturePath(const std::string& assimpPath) const {
     return candidates[0].lexically_normal().string();
 }
 
-std::vector<uint32_t> Model::loadMaterialTextures(const aiScene *scene, const aiMaterial *material, aiTextureType type,
-    std::string typeName) {
+std::vector<uint32_t> Model::loadMaterialTextures(const aiScene *scene, const aiMaterial *material, aiTextureType type) {
     std::vector<uint32_t> indicesOut;
 
     auto numTextures = material->GetTextureCount(type);
@@ -294,7 +293,6 @@ std::vector<uint32_t> Model::loadMaterialTextures(const aiScene *scene, const ai
 
         TextureRef ref;
         ref.path = finalPath;
-        ref.type = typeName;
         if (embeddedTexture && embeddedTexture->mHeight == 0) {
             // compressed image, mWidth is its size in bytes
             const auto* bytes = reinterpret_cast<const unsigned char*>(embeddedTexture->pcData);
