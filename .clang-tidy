@@ -1,0 +1,14 @@
+# Used by clangd and scripts/run-clang-tidy.ps1.
+# Disabled checks are too noisy for graphics code: index math, Vulkan flags and Vulkan struct setup trip them constantly.
+Checks: >
+  -*,
+  bugprone-*,
+  performance-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-invalid-enum-default-initialization,
+  -bugprone-narrowing-conversions,
+  -bugprone-signed-bitwise,
+  -performance-enum-size
+HeaderFilterRegex: '[\\/](src|shared)[\\/]'
+ExcludeHeaderFilterRegex: '[\\/](third_party|vcpkg[^\\/]*)[\\/]'

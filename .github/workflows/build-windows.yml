@@ -26,3 +26,12 @@ jobs:
           persist-credentials: false
       - name: Build and upload development package
         uses: ./.github/actions/package-windows
+      - name: Run clang-tidy
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $venv = Join-Path $env:RUNNER_TEMP 'clang-tidy'
+          python -m venv $venv
+          & "$venv/Scripts/python.exe" -m pip install --require-hashes --only-binary=:all: -r scripts/ci/clang-tidy-requirements.txt
+          ./scripts/run-clang-tidy.ps1 -BuildDirectory out/ci-build -ClangTidy "$venv/Scripts/clang-tidy.exe"

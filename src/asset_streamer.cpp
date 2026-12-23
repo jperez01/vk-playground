@@ -97,7 +97,8 @@ bool AssetStreamer::requestLoad(const std::string& key)
     job->started = std::chrono::steady_clock::now();
     jobs.emplace(jobId, std::move(job));
 
-    executor->silent_async([this, jobId, key] { runImport(jobId, key); });
+    // A plain [key] capture would be const, so moving the lambda would copy the string.
+    executor->silent_async([this, jobId, key = std::string(key)] { runImport(jobId, key); });
     return true;
 }
 

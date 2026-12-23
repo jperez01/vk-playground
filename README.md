@@ -216,6 +216,14 @@ The executable prints each check and returns nonzero if either group fails. It i
 
 See [the frustum-culling completion roadmap and session handoff](docs/FRUSTUM_CULLING_ROADMAP.md) for current evidence, remaining CPU verification, and the staged path through indirect drawing, GPU visibility, and optional batching/compaction.
 
+## Code checks
+
+CI runs clang-tidy on each pull request, and any finding fails the build. The rules are in `.clang-tidy`, which clangd also reads. To run the same check locally, use PowerShell 7 and LLVM 23 with a configured build tree:
+
+```powershell
+./scripts/run-clang-tidy.ps1
+```
+
 ## Project layout
 
 | Path | Contents |

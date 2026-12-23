@@ -66,8 +66,8 @@ Model::Model(const std::string& filePath) {
     const aiScene* scene = importer.ReadFile(filePath, flags);
 
     if (scene == nullptr) {
-        std::cerr << "Failed to load model " << filePath << std::endl;
-        std::cerr << importer.GetErrorString() << std::endl;
+        std::cerr << "Failed to load model " << filePath << '\n';
+        std::cerr << importer.GetErrorString() << '\n';
         return;
     }
     std::string extension = std::filesystem::path(filePath).extension().string();

@@ -301,6 +301,7 @@ int runWorldBoundsChecks()
 }
 } // namespace
 
+// NOLINTNEXTLINE(bugprone-exception-escape): an uncaught exception should fail the test run.
 int main()
 {
     const int frustumResult = runFrustumChecks();
