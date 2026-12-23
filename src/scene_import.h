@@ -45,16 +45,19 @@ struct MeshImport {
     std::string name;
     std::vector<SurfaceImport> surfaces;
 };
-struct InstanceImport {
-    uint32_t mesh;
-    glm::mat4 worldTransform;
+struct NodeImport {
+    std::string name;            // may be empty or repeat
+    int32_t parent { -1 };       // index into SceneImport::nodes, always lower than this node's; -1 = the root
+    int32_t mesh { -1 };         // index into SceneImport::meshes; -1 = no geometry
+    glm::mat4 local { 1.f };     // relative to the parent
+    glm::mat4 world { 1.f };     // parent's world * local
 };
 
 struct SceneImport {
     std::vector<Vertex> vertices;          // all meshes share one vertex buffer and one index buffer
     std::vector<uint32_t> indices;         // already offset by each mesh's first vertex
     std::vector<MeshImport> meshes;
-    std::vector<InstanceImport> instances;
+    std::vector<NodeImport> nodes;         // the file's tree
     std::vector<MaterialImport> materials; // never empty: one default material is appended if the file has none
     std::vector<TextureRequest> textures;  // only textures some material binds
     std::vector<SceneLight> lights;

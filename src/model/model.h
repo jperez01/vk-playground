@@ -17,6 +17,7 @@
 #include "dds.h"
 #include "vk_types.h"
 #include "scene.h"
+#include "scene_import.h" // NodeImport
 
 struct Mesh {
     std::vector<Vertex> vertices;
@@ -24,12 +25,6 @@ struct Mesh {
     std::string name;
     unsigned int materialIndex;
     glm::vec3 boundsMin { 0.f }, boundsMax { 0.f };
-};
-
-// One placement of a mesh in the scene, with the full node-hierarchy transform baked in.
-struct MeshInstance {
-    uint32_t meshIndex;
-    glm::mat4 worldTransform;
 };
 
 struct TextureRef {
@@ -68,7 +63,7 @@ public:
     std::string overallPath;
 
     std::vector<Mesh> meshes;
-    std::vector<MeshInstance> instances;
+    std::vector<NodeImport> nodes;
     std::vector<MaterialInfo> materialInfo;
     std::vector<TextureRef> textures;
     std::vector<SceneLight> lights;
@@ -78,9 +73,10 @@ private:
     std::unordered_map<std::string, uint32_t> textureIndexByPath;
     // Fills `meshes` with the triangle meshes; returns each aiMesh's index there, or nothing for points and lines.
     std::vector<std::optional<uint32_t>> populateMeshBuffer(const aiScene* scene, bool gltf);
-    std::unordered_map<std::string, glm::mat4> populateInstances(const aiScene* scene,
-        const std::vector<std::optional<uint32_t>>& meshIndices);
-    void populateLights(const aiScene* scene, const std::unordered_map<std::string, glm::mat4>& lightNodeWorlds, bool fbx);
+    // Nodes that share a light's name, in the order a post-order walk visits them.
+    using LightNodes = std::unordered_map<std::string, std::vector<int32_t>>;
+    LightNodes populateNodes(const aiScene* scene, const std::vector<std::optional<uint32_t>>& meshIndices, bool fbx);
+    void populateLights(const aiScene* scene, const LightNodes& lightNodes, bool fbx);
     void populateTextures(const aiScene* scene, bool gltf);
 
     std::string resolveTexturePath(const std::string& assimpPath) const;

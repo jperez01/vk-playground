@@ -396,15 +396,27 @@ void AssetStreamer::onImported(ParseResult& result)
         scene->meshes[meshAsset->name + "_" + std::to_string(i)] = meshAsset;
     }
 
-    // One node per placement; instances of a mesh share its MeshAsset.
-    for (size_t i = 0; i < import.instances.size(); i++) {
-        const InstanceImport& instance = import.instances[i];
-        auto node = std::make_shared<MeshNode>();
-        node->mesh = meshAssets[instance.mesh];
-        node->localTransform = instance.worldTransform;
-        node->worldTransform = instance.worldTransform;
-        scene->nodes["node" + std::to_string(i)] = node;
-        scene->topNodes.push_back(node);
+    // The file's tree; nodes that place the same mesh share its MeshAsset.
+    scene->nodes.reserve(import.nodes.size());
+    for (const NodeImport& source : import.nodes) {
+        std::shared_ptr<Node> node;
+        if (source.mesh >= 0) {
+            auto meshNode = std::make_shared<MeshNode>();
+            meshNode->mesh = meshAssets[source.mesh];
+            node = std::move(meshNode);
+        } else {
+            node = std::make_shared<Node>();
+        }
+        node->name = source.name;
+        node->localTransform = source.local;
+        node->worldTransform = source.world;
+        if (source.parent >= 0) {
+            node->parent = scene->nodes[source.parent];
+            scene->nodes[source.parent]->children.push_back(node);
+        } else {
+            scene->topNodes.push_back(node);
+        }
+        scene->nodes.push_back(std::move(node));
     }
 
     job.scene = scene;

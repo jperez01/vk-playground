@@ -63,5 +63,4 @@ Other candidates: a visibility buffer, ray-query shadows and AO, TAA with upscal
 ### Known issues not yet scheduled
 
 - `Model` finds a model's directory with `find_last_of('\\')`, which only works with Windows paths. It should use `std::filesystem::path::parent_path()`.
-- Assimp node transforms are ignored: every imported mesh is placed at the origin.
 - Resources are only freed when a scene is replaced. There is no way to unload a scene from the UI.

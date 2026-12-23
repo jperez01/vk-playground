@@ -10,7 +10,6 @@
 #include <iostream>
 #include <ostream>
 #include <execution>
-#include <unordered_set>
 #include <numeric>
 #include <assimp/GltfMaterial.h>
 #include <assimp/Importer.hpp>
@@ -84,8 +83,8 @@ Model::Model(const std::string& filePath) {
     } else {
         unitsPerMeter = 1.f;
     }
-    const auto lightNodeWorlds = populateInstances(scene, meshIndices);
-    populateLights(scene, lightNodeWorlds, fbx);
+    const auto lightNodes = populateNodes(scene, meshIndices, fbx);
+    populateLights(scene, lightNodes, fbx);
     populateTextures(scene, gltf);
     loaded = true;
 }
@@ -160,38 +159,79 @@ std::vector<std::optional<uint32_t>> Model::populateMeshBuffer(const aiScene* sc
     return meshIndices;
 }
 
-std::unordered_map<std::string, glm::mat4> Model::populateInstances(const aiScene* scene,
-    const std::vector<std::optional<uint32_t>>& meshIndices) {
-    std::unordered_map<std::string, glm::mat4> lightNodeWorlds;
-    if (!scene->mRootNode) return lightNodeWorlds;
+Model::LightNodes Model::populateNodes(const aiScene* scene, const std::vector<std::optional<uint32_t>>& meshIndices,
+    bool fbx) {
+    LightNodes lightNodes;
+    if (!scene->mRootNode) return lightNodes;
 
-    std::unordered_set<std::string> lightNames;
-    for (unsigned int i = 0; i < scene->mNumLights; i++) lightNames.insert(scene->mLights[i]->mName.C_Str());
+    for (unsigned int i = 0; i < scene->mNumLights; i++) lightNodes[scene->mLights[i]->mName.C_Str()];
 
+    // An explicit stack: files can nest deeper than the thread's stack allows.
     struct Pending {
         const aiNode* node;
-        glm::mat4 parentWorld;
+        int32_t parent;
+        glm::mat4 carried; // transforms of folded FBX helper nodes above this one
+        int32_t visited;   // index of the emitted node once its children are done, else -1
     };
+    // Assimp rotates the root of a Z-up (or otherwise turned) FBX itself, but only when the file has meshes.
+    const glm::mat4 rootConversion = scene->mNumMeshes == 0 ? axisConversion(scene) : glm::mat4(1.f);
     std::vector<Pending> stack;
-    stack.push_back({ scene->mRootNode, axisConversion(scene) });
+    stack.push_back({ scene->mRootNode, -1, rootConversion, -1 });
+    std::vector<uint32_t> parts;
 
     while (!stack.empty()) {
-        const auto [node, parentWorld] = stack.back();
+        const Pending pending = stack.back();
         stack.pop_back();
+        const aiNode* node = pending.node;
+        const std::string name = node->mName.C_Str();
 
-        const glm::mat4 world = parentWorld * toGlm(node->mTransformation);
-        if (lightNames.contains(node->mName.C_Str())) lightNodeWorlds.try_emplace(node->mName.C_Str(), world);
-        for (unsigned int i = 0; i < node->mNumMeshes; i++) {
-            if (const auto meshIndex = meshIndices[node->mMeshes[i]]) instances.push_back({ *meshIndex, world });
+        if (pending.visited >= 0) {
+            if (const auto found = lightNodes.find(name); found != lightNodes.end()) found->second.push_back(pending.visited);
+            continue;
         }
-        for (unsigned int i = 0; i < node->mNumChildren; i++) {
-            stack.push_back({ node->mChildren[i], world });
+
+        const glm::mat4 local = pending.carried * toGlm(node->mTransformation);
+        // Assimp splits an FBX pivot chain into helper nodes; fold each into the next real node.
+        if (fbx && node->mNumMeshes == 0 && node->mNumChildren > 0 && name.find("_$AssimpFbx$_") != std::string::npos) {
+            for (unsigned int i = node->mNumChildren; i-- > 0;) {
+                stack.push_back({ node->mChildren[i], pending.parent, local, -1 });
+            }
+            continue;
+        }
+
+        const int32_t index = static_cast<int32_t>(nodes.size());
+        const glm::mat4 world = pending.parent < 0 ? local : nodes[pending.parent].world * local;
+        nodes.push_back({ name, pending.parent, -1, local, world });
+
+        parts.clear();
+        for (unsigned int i = 0; i < node->mNumMeshes; i++) {
+            if (const auto meshIndex = meshIndices[node->mMeshes[i]]) parts.push_back(*meshIndex);
+        }
+        if (parts.size() == 1) {
+            nodes[index].mesh = static_cast<int32_t>(parts.front());
+        } else {
+            // One child per part, so each can still be selected and moved.
+            for (size_t i = 0; i < parts.size(); i++) {
+                const std::string& meshName = meshes[parts[i]].name;
+                nodes.push_back({ (meshName.empty() ? "part" : meshName) + " [" + std::to_string(i) + "]", index,
+                    static_cast<int32_t>(parts[i]), glm::mat4(1.f), world });
+            }
+        }
+
+        stack.push_back({ node, pending.parent, glm::mat4(1.f), index });
+        for (unsigned int i = node->mNumChildren; i-- > 0;) {
+            stack.push_back({ node->mChildren[i], index, glm::mat4(1.f), -1 });
         }
     }
-    return lightNodeWorlds;
+    return lightNodes;
 }
 
-void Model::populateLights(const aiScene* scene, const std::unordered_map<std::string, glm::mat4>& lightNodeWorlds, bool fbx) {
+void Model::populateLights(const aiScene* scene, const LightNodes& lightNodes, bool fbx) {
+    // Names may repeat: the k-th light of a name belongs to the k-th node of that name. Assimp adds FBX lights in this
+    // order; for glTF, which lists lights by definition, it is the likely case only.
+    std::unordered_map<std::string, size_t> lightCounts, seen;
+    for (unsigned int i = 0; i < scene->mNumLights; i++) lightCounts[scene->mLights[i]->mName.C_Str()]++;
+
     for (unsigned int i = 0; i < scene->mNumLights; i++) {
         const aiLight* src = scene->mLights[i];
         const std::string name = src->mName.length ? src->mName.C_Str() : "light" + std::to_string(i);
@@ -207,15 +247,24 @@ void Model::populateLights(const aiScene* scene, const std::unordered_map<std::s
             continue;
         }
 
-        const auto it = lightNodeWorlds.find(src->mName.C_Str());
-        if (it == lightNodeWorlds.end()) {
+        const std::string key = src->mName.C_Str();
+        const size_t ordinal = seen[key]++;
+        const auto it = lightNodes.find(key);
+        if (it == lightNodes.end() || it->second.empty()) {
             std::cerr << "Skipping light " << name << ": no node\n";
             continue;
         }
-        const glm::mat4& world = it->second;
+        const std::vector<int32_t>& candidates = it->second;
+        if (candidates.size() != lightCounts[key]) {
+            std::cerr << "Light " << name << ": " << lightCounts[key] << " lights but " << candidates.size()
+                << " nodes of that name; using the first node\n";
+            light.node = candidates.front();
+        } else {
+            light.node = candidates[ordinal];
+        }
 
-        light.position = glm::vec3(world * glm::vec4(src->mPosition.x, src->mPosition.y, src->mPosition.z, 1.f));
-        glm::vec3 direction = glm::mat3(world) * glm::vec3(src->mDirection.x, src->mDirection.y, src->mDirection.z);
+        light.position = glm::vec3(src->mPosition.x, src->mPosition.y, src->mPosition.z);
+        const glm::vec3 direction(src->mDirection.x, src->mDirection.y, src->mDirection.z);
         light.direction = glm::length(direction) < 1e-6f ? glm::vec3(0.f, -1.f, 0.f) : glm::normalize(direction);
 
         const glm::vec3 rgb(src->mColorDiffuse.r, src->mColorDiffuse.g, src->mColorDiffuse.b);
