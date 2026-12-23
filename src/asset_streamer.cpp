@@ -361,8 +361,9 @@ void AssetStreamer::onImported(ParseResult& result)
         constantsOut[i] = constants;
 
         auto newMat = std::make_shared<GLTFMaterial>();
-        newMat->data.passType = MaterialPass::MainColor;
-        newMat->data.pipeline = &engine->meshPipelines.opaquePipeline;
+        const bool blend = constants.flags & MATERIAL_FLAG_ALPHA_BLEND;
+        newMat->data.passType = blend ? MaterialPass::Transparent : MaterialPass::MainColor;
+        newMat->data.pipeline = engine->meshPipelines.select(blend, constants.flags & MATERIAL_FLAG_TWO_SIDED);
         newMat->data.materialBuffer = materialBufferAddress + i * sizeof(GPUGLTFMaterial);
         materials.push_back(newMat);
         std::string name = material.name.empty() ? "material" + std::to_string(i) : material.name;

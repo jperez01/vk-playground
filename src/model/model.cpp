@@ -273,6 +273,15 @@ void Model::populateTextures(const aiScene *scene, bool gltf) {
             material->Get(AI_MATKEY_GLTF_TEXTURE_SCALE(aiTextureType_NORMALS, 0), info.normalScale);
             // AI_MATKEY_GLTF_TEXTURE_STRENGTH names "$tex.strength", but Assimp's glTF importer writes this key.
             material->Get("$tex.file.strength", aiTextureType_LIGHTMAP, 0, info.occlusionStrength);
+            aiString alphaMode;
+            if (material->Get(AI_MATKEY_GLTF_ALPHAMODE, alphaMode) == aiReturn_SUCCESS) {
+                const std::string_view mode = alphaMode.C_Str();
+                info.alphaMode = mode == "BLEND" ? AlphaMode::Blend : mode == "MASK" ? AlphaMode::Mask : AlphaMode::Opaque;
+            }
+            material->Get(AI_MATKEY_GLTF_ALPHACUTOFF, info.alphaCutoff);
+            int twoSided = 0;
+            material->Get(AI_MATKEY_TWOSIDED, twoSided);
+            info.twoSided = twoSided != 0;
         }
         // Specular-glossiness materials also report metal/roughness factors, but they are only the glTF defaults.
         float glossiness = 0.f;
@@ -280,7 +289,7 @@ void Model::populateTextures(const aiScene *scene, bool gltf) {
             MetalRoughFactors factors;
             aiColor4D baseColor(1.f, 1.f, 1.f, 1.f);
             material->Get(AI_MATKEY_BASE_COLOR, baseColor);
-            factors.baseColor = glm::vec3(baseColor.r, baseColor.g, baseColor.b);
+            factors.baseColor = glm::vec4(baseColor.r, baseColor.g, baseColor.b, baseColor.a);
             material->Get(AI_MATKEY_METALLIC_FACTOR, factors.metallic);
             material->Get(AI_MATKEY_ROUGHNESS_FACTOR, factors.roughness);
             info.metalRough = factors;

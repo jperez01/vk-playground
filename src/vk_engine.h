@@ -130,15 +130,22 @@ struct EngineStats {
 
 class VulkanEngine;
 
-// Opaque and transparent mesh pipelines shared by glTF and Assimp scenes.
+// The mesh pipeline variants. Opaque and blended differ in blending; the two-sided ones share their VkPipeline and only
+// differ in the cull mode set at draw time.
 struct MeshPipelines {
-    MaterialPipeline opaquePipeline;
-    MaterialPipeline transparentPipeline;
+    MaterialPipeline opaque;
+    MaterialPipeline opaqueTwoSided;
+    MaterialPipeline blended;
+    MaterialPipeline blendedTwoSided;
 
+    MaterialPipeline* select(bool blend, bool twoSided)
+    {
+        if (blend) return twoSided ? &blendedTwoSided : &blended;
+        return twoSided ? &opaqueTwoSided : &opaque;
+    }
 
     void buildPipelines(VulkanEngine* engine);
     void clearResources(VkDevice device);
-
 };
 
 class VulkanEngine {

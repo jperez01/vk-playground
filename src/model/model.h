@@ -39,8 +39,10 @@ struct TextureRef {
     uint32_t width { 0 }, height { 0 };
 };
 
+enum class AlphaMode : uint8_t { Opaque, Mask, Blend };
+
 struct MetalRoughFactors {
-    glm::vec3 baseColor { 1.f }; // linear
+    glm::vec4 baseColor { 1.f }; // linear; a is opacity
     float metallic { 1.f };
     float roughness { 1.f };
 };
@@ -49,6 +51,9 @@ struct MaterialInfo {
     std::string name;
     bool gltf { false };                         // maps follow the glTF conventions
     float normalScale { 1.f }, occlusionStrength { 1.f };
+    AlphaMode alphaMode { AlphaMode::Opaque }; // glTF only, as are the two fields below
+    float alphaCutoff { 0.5f };
+    bool twoSided { false };
     std::optional<MetalRoughFactors> metalRough; // glTF metallic-roughness materials only
     std::vector<uint32_t> textureIndices;
     std::vector<std::string> textureFileTypes;

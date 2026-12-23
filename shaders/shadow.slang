@@ -6,7 +6,9 @@
 
 struct ShadowVertexOutput {
     [[vk::location(0)]] float2 outTexCoords;
-    [[vk::location(1)]] nointerpolation int2 outMaterial; // x: color texture, y: flags
+    [[vk::location(1)]] nointerpolation int outColorTexID;
+    [[vk::location(2)]] float outAlphaFactor; // base color factor times vertex color
+    [[vk::location(3)]] nointerpolation float outAlphaCutoff;
     float4 gl_Position : SV_Position;
 };
 
@@ -20,14 +22,14 @@ ShadowVertexOutput vertexMain(uint gl_VertexIndex : SV_VertexID, uint objectInde
     output.gl_Position = mul(shadowPush.lightViewProj, worldPos);
     output.outTexCoords = float2(currentVertex.uv_x, currentVertex.uv_y);
     GPUGLTFMaterial materialData = *object.materialBuffer;
-    output.outMaterial = int2(materialData.colorTexID, materialData.flags);
+    output.outColorTexID = materialData.colorTexID;
+    output.outAlphaFactor = materialData.colorFactors.w * currentVertex.color.w;
+    output.outAlphaCutoff = materialData.emissiveFactors.w;
     return output;
 }
 
 // Depth comes from the rasterizer; this only cuts out alpha-tested texels, with the same cutoff as basic.slang.
 [shader("fragment")]
 void fragmentMain(ShadowVertexOutput input) {
-    if ((input.outMaterial.y & MATERIAL_FLAG_PBR_TEXTURES) != 0) {
-        if (globalTextures[input.outMaterial.x].Sample(input.outTexCoords).w < 0.5f) discard;
-    }
+    if (globalTextures[input.outColorTexID].Sample(input.outTexCoords).w * input.outAlphaFactor < input.outAlphaCutoff) discard;
 }
