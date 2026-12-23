@@ -1,4 +1,5 @@
 #include "input_structures.slang"
+[[vk::binding(GLOBAL_BINDING_CLUSTERS, 0)]] StructuredBuffer<GPUCluster> clusters;
 // One entry per object, indexed by the draw's firstInstance (the object id).
 [[vk::binding(GLOBAL_BINDING_OBJECTS, 0)]] StructuredBuffer<GPUObjectData> objects;
 
@@ -162,6 +163,30 @@ float3 materialEmissive(VertexOutput input) {
     return emissive;
 }
 
+uint clusterIndex(float2 pixel, float viewDepth) {
+    float2 tileSize = sceneData.clusterParams.xy / int2(CLUSTER_COUNT_X, CLUSTER_COUNT_Y);
+    uint2 positionTile = uint2(pixel / tileSize);
+
+    float t = log(viewDepth / sceneData.clusterParams.z) / log(sceneData.clusterParams.w / sceneData.clusterParams.z);
+    uint depthSlice = uint(t * CLUSTER_COUNT_Z);
+
+    depthSlice = min(depthSlice, CLUSTER_COUNT_Z - 1);
+    return positionTile.x + CLUSTER_COUNT_X * (positionTile.y + CLUSTER_COUNT_Y * depthSlice);
+}
+
+uint pixelCluster(VertexOutput input) {
+    float viewDepth = -mul(sceneData.view, float4(input.outWorldPos, 1.0f)).z;
+    return clusterIndex(input.gl_Position.xy, viewDepth);
+}
+
+uint shadedLightCount(uint cluster) {
+    return sceneData.clusterShading != 0 ? min(clusters[cluster].count, MAX_LIGHTS_PER_CLUSTER) : sceneData.lightCount;
+}
+
+uint shadedLightIndex(uint cluster, uint n) {
+    return sceneData.clusterShading != 0 ? clusters[cluster].lightIndices[n] : n;
+}
+
 float3 shadePBR(VertexOutput input, float3 albedo, float3 N) {
     float3 orm = globalTextures[input.outTextureIDs.y].Sample(input.outTexCoords).xyz;
     float occlusion = orm.x;
@@ -179,9 +204,13 @@ float3 shadePBR(VertexOutput input, float3 albedo, float3 N) {
     float3 Ngeo = normalize(input.outNormal);
     float3 direct = directPBR(N, V, Lsun, albedo, roughness, metallic,
         sceneData.sunlightColor.xyz * lightVisibility(-1, input.outWorldPos, Ngeo, Lsun));
-    for (uint i = 0; i < sceneData.lightCount; i++) {
+    uint cluster = pixelCluster(input);
+    uint count = shadedLightCount(cluster);
+    for (uint n = 0; n < count; n++) {
+        uint i = shadedLightIndex(cluster, n);
         float3 L;
         float3 radiance = lightRadiance(sceneLights[i], input.outWorldPos, L);
+        if (all(radiance <= 0.0f)) continue;
         radiance *= lightVisibility((int)i, input.outWorldPos, Ngeo, L);
         direct += directPBR(N, V, L, albedo, roughness, metallic, radiance);
     }
@@ -190,12 +219,35 @@ float3 shadePBR(VertexOutput input, float3 albedo, float3 N) {
     return direct + ambient * albedo * (1.0f - metallic) * occlusion;
 }
 
+float3 clusterDebugColor(uint index) {
+    uint hash = (index + 1u) * 2654435761u;
+    return float3((hash >> 8) & 255u, (hash >> 16) & 255u, hash >> 24) / 255.0f;
+}
+
+// Black: no lights; blue to red: 1 to 16 or more; white: the list is full and drops lights.
+float3 lightCountColor(uint count) {
+    if (count == 0) return float3(0.0f, 0.0f, 0.0f);
+    if (count > MAX_LIGHTS_PER_CLUSTER) return float3(1.0f, 1.0f, 1.0f);
+    float t = saturate((count - 1) / 15.0f);
+    return saturate(float3(2.0f * t - 1.0f, 1.0f - abs(2.0f * t - 1.0f), 1.0f - 2.0f * t));
+}
+
 [shader("fragment")]
 void fragmentMain(
     VertexOutput input,
     out float4 outFragColor : SV_Target0
 ) {
     float4 baseColor = globalTextures[input.outTextureIDs.x].Sample(input.outTexCoords);
+
+    if (sceneData.clusterDebugView != CLUSTER_VIEW_OFF) {
+        uint index = pixelCluster(input);
+        uint clustersPerSlice = CLUSTER_COUNT_X * CLUSTER_COUNT_Y;
+        uint shown = sceneData.clusterDebugView == CLUSTER_VIEW_TILES ? index % clustersPerSlice : index / clustersPerSlice;
+        outFragColor = float4(clusterDebugColor(shown), 1.0f);
+        if (sceneData.clusterDebugView == CLUSTER_VIEW_LIGHT_COUNT) outFragColor.xyz = lightCountColor(clusters[index].count);
+        if ((input.outTextureIDs.w & MATERIAL_FLAG_PBR_TEXTURES) != 0 && baseColor.w < 0.5f) discard;
+        return;
+    }
 
     if ((input.outTextureIDs.w & MATERIAL_FLAG_PBR_TEXTURES) != 0) {
         float3 N = normalize(input.outNormal);
@@ -217,9 +269,13 @@ void fragmentMain(
     float3 Nl = normalize(input.outNormal);
     float3 someColor = multiplier * color * sceneData.sunlightColor.xyz * lightVisibility(-1, input.outWorldPos, Nl, normalize(lightDir));
 
-    for (uint i = 0; i < sceneData.lightCount; i++) {
+    uint cluster = pixelCluster(input);
+    uint count = shadedLightCount(cluster);
+    for (uint n = 0; n < count; n++) {
+        uint i = shadedLightIndex(cluster, n);
         float3 L;
         float3 radiance = lightRadiance(sceneLights[i], input.outWorldPos, L);
+        if (all(radiance <= 0.0f)) continue;
         radiance *= lightVisibility((int)i, input.outWorldPos, Nl, L);
         someColor += saturate(dot(L, Nl)) * color * radiance;
     }

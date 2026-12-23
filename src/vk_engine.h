@@ -27,6 +27,7 @@
 #include "shadow_pass.h"
 #include "bloom_pass.h"
 #include "depth_pyramid_pass.h"
+#include "cluster_cull_pass.h"
 #include <vk_deletion_queue.h>
 #include <vk_descriptors.h>
 #include <vk_pipelines.h>
@@ -43,6 +44,7 @@ struct FrameData {
 	uint64_t frameTimelineValue {0};
     AllocatedBuffer sceneDataBuffer;
     AllocatedBuffer lightBuffer;
+    AllocatedBuffer clusterBuffer;
     VkDescriptorSet globalDescriptor;
 
     VkCommandPool commandPool;
@@ -226,7 +228,7 @@ public:
 	VkSampler defaultSamplerLinear;
 	VkSampler defaultSamplerNearest;
 	
-    GPUSceneData sceneData;
+    GPUSceneData sceneData{};
     LightingSettings lighting;
     ShadowSettings shadows;
     PostSettings post;
@@ -297,6 +299,7 @@ private:
     ShadowPass shadowPass;
     BloomPass bloomPass;
     DepthPyramidPass depthPyramidPass;
+    ClusterCullPass clusterCullPass;
     UploadedLights uploadedLights;
 
     // Rebuilds the GpuScene and records its upload; frames in flight keep the old buffers and each slot rebinds on its turn.
@@ -342,6 +345,7 @@ private:
     void initShadowResources();
     void updateShadowCascades();
     void recordShadowPass(VkCommandBuffer cmd);
+    void recordClusterCullPass(VkCommandBuffer cmd);
     void recordBloomPass(VkCommandBuffer cmd);
     void recordDepthPyramidPass(VkCommandBuffer cmd);
 

@@ -167,6 +167,7 @@ void VulkanEngine::cleanup()
 	shadowPass.destroy(device);
 	bloomPass.destroy(device);
 	depthPyramidPass.destroy(device);
+	clusterCullPass.destroy(device);
 	postProcessingImage = {};
 	whiteImage = {};
 	blackImage = {};
@@ -181,6 +182,7 @@ void VulkanEngine::cleanup()
     for (auto& frame : frames) {
         frame.sceneDataBuffer = {};
         frame.lightBuffer = {};
+        frame.clusterBuffer = {};
     }
     deletionQueue.flushAll(device, allocator);
 
@@ -586,6 +588,7 @@ void VulkanEngine::draw()
 
 	uploadSceneData(cmd);
 	recordShadowPass(cmd);
+	recordClusterCullPass(cmd);
 	recordGeometryPass(cmd);
 	recordDepthPyramidPass(cmd);
 	recordLateGeometryPass(cmd);
@@ -820,6 +823,14 @@ void VulkanEngine::recordShadowPass(VkCommandBuffer cmd)
     gpuProfiler.end(cmd, slot, GpuPass::Shadow);
 }
 
+void VulkanEngine::recordClusterCullPass(VkCommandBuffer cmd)
+{
+    const uint32_t slot = getCurrentFrameSlot();
+    gpuProfiler.begin(cmd, slot, GpuPass::ClusterCull);
+    clusterCullPass.record(cmd, getCurrentFrame().globalDescriptor);
+    gpuProfiler.end(cmd, slot, GpuPass::ClusterCull);
+}
+
 // CPU path: one direct indexed draw per visible surface. firstInstance is the object id.
 void VulkanEngine::drawGeometry(VkCommandBuffer cmd)
 {
@@ -914,6 +925,7 @@ void VulkanEngine::updateScene(const glm::mat4& viewMatrix)
 {
 	sceneData.view = viewMatrix;
 	sceneData.viewproj = sceneData.proj * viewMatrix;
+	sceneData.clusterParams = glm::vec4(drawExtent.width, drawExtent.height, cameraNearPlane, cameraFarPlane);
 	const auto frustumPlanes = learning::extractFrustumPlanes(sceneData.viewproj);
 	for (size_t i = 0; i < frustumPlanes.size(); i++) {
 		sceneData.frustumPlanes[i] = glm::vec4(frustumPlanes[i].inwardNormal, frustumPlanes[i].offset);
@@ -1367,14 +1379,15 @@ void VulkanEngine::initDescriptors()
         builder.addBinding(1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, MAX_GLOBAL_TEXTURES); // Global texture array
         builder.addBinding(GLOBAL_BINDING_OBJECTS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER); // Per-surface object data
         builder.addBinding(GLOBAL_BINDING_LIGHTS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER); // Scene lights
+        builder.addBinding(GLOBAL_BINDING_CLUSTERS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER); // Light list per cluster
 
         // textures can be added while the other frame is still in flight
-        VkDescriptorBindingFlags bindFlags[4] = { 0, VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT, 0, 0 };
+        VkDescriptorBindingFlags bindFlags[5] = { 0, VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT, 0, 0, 0 };
         VkDescriptorSetLayoutBindingFlagsCreateInfo extendedInfo = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO };
-        extendedInfo.bindingCount = 4;
+        extendedInfo.bindingCount = 5;
         extendedInfo.pBindingFlags = bindFlags;
         
-        gpuSceneDataDescriptorLayout = builder.build(device, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, &extendedInfo, VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT);
+        gpuSceneDataDescriptorLayout = builder.build(device, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT, &extendedInfo, VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT);
     }
 
     std::array<VkBuffer, FRAME_OVERLAP> sceneUniforms;
@@ -1385,12 +1398,15 @@ void VulkanEngine::initDescriptors()
         sceneUniforms[i] = frames[i].sceneDataBuffer.buffer;
         frames[i].lightBuffer = vkutil::createBuffer(allocator, sizeof(GPULight) * MAX_SCENE_LIGHTS, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, vkutil::HOST_WRITE_MAPPED);
         vkutil::writeBuffer(device, frames[i].globalDescriptor, GLOBAL_BINDING_LIGHTS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, frames[i].lightBuffer.buffer);
+        frames[i].clusterBuffer = vkutil::createBuffer(allocator, sizeof(GPUCluster) * CLUSTER_COUNT, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        vkutil::writeBuffer(device, frames[i].globalDescriptor, GLOBAL_BINDING_CLUSTERS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, frames[i].clusterBuffer.buffer);
     }
 
     // The cull descriptor sets come from the pool above, so the culler is created after it. The scene is built (and the
     // culler's buffers and descriptors written) by the first updateScene.
     gpuScene.init(allocator);
     gpuCuller.init(device, allocator, globalDescriptorAllocator, sceneUniforms);
+    clusterCullPass.init(device, gpuSceneDataDescriptorLayout);
 }
 
 void MeshPipelines::buildPipelines(VulkanEngine* engine)

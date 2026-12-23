@@ -49,6 +49,17 @@
 #define GLOBAL_BINDING_OBJECTS        2
 #define GLOBAL_BINDING_LIGHTS         3
 #define MAX_SCENE_LIGHTS              256
+#define CLUSTER_COUNT_X               16
+#define CLUSTER_COUNT_Y               9
+#define CLUSTER_COUNT_Z               24
+#define CLUSTER_COUNT                 (CLUSTER_COUNT_X * CLUSTER_COUNT_Y * CLUSTER_COUNT_Z)
+#define CLUSTER_WORKGROUP_SIZE        64
+#define MAX_LIGHTS_PER_CLUSTER        64
+#define GLOBAL_BINDING_CLUSTERS       4
+#define CLUSTER_VIEW_OFF              0
+#define CLUSTER_VIEW_TILES            1
+#define CLUSTER_VIEW_SLICES           2
+#define CLUSTER_VIEW_LIGHT_COUNT      3
 #define LIGHT_TYPE_DIRECTIONAL        0
 #define LIGHT_TYPE_POINT              1
 #define LIGHT_TYPE_SPOT               2
@@ -192,6 +203,11 @@ struct GPULight {
     GPU_UINT padding2;
 };
 
+struct GPUCluster {
+    GPU_UINT count; // lights that touch the cluster; entries past MAX_LIGHTS_PER_CLUSTER are not stored
+    GPU_UINT lightIndices[MAX_LIGHTS_PER_CLUSTER];
+};
+
 struct GPUSceneData {
     GPU_FLOAT4X4 view;
     GPU_FLOAT4X4 proj;
@@ -202,8 +218,8 @@ struct GPUSceneData {
     GPU_FLOAT4 frustumPlanes[6]; // xyz: inward normal, w: offset; extractFrustumPlanes order
     GPU_UINT lightCount;
     GPU_INT shadowLightIndex; // index in the light array of the light the shadow maps belong to; -1: the editor sun
-    GPU_UINT padding0;
-    GPU_UINT padding1;
+    GPU_INT clusterDebugView; // CLUSTER_VIEW_*
+    GPU_INT clusterShading GPU_HOST_DEFAULT(1); // 0: shade with every light
     // Cascaded sun shadow maps; see learning::computeShadowCascades.
     GPU_FLOAT4X4 cascadeViewProj[SHADOW_CASCADE_COUNT]; // world -> clip; reverse depth (closer to the light = larger)
     GPU_FLOAT4 cascadeSplits;     // xyz: far view-space distance of each cascade
@@ -215,6 +231,7 @@ struct GPUSceneData {
     GPU_UINT padding2;
     GPU_UINT padding3;
     GPU_UINT padding4;
+    GPU_FLOAT4 clusterParams; // x: viewport width, y: viewport height (pixels), z: near, w: far (view distance)
 };
 
 #undef GPU_INT
@@ -258,7 +275,8 @@ static_assert(sizeof(GPUTonemapPushConstants) == 32);
 static_assert(sizeof(GPUBloomPushConstants) == 32);
 static_assert(sizeof(GPUDepthPyramidPushConstants) == 24);
 
-static_assert(sizeof(GPUSceneData) == 624);
+static_assert(sizeof(GPUSceneData) == 640);
+static_assert(offsetof(GPUSceneData, clusterParams) == 624);
 static_assert(offsetof(GPUSceneData, view) == 0);
 static_assert(offsetof(GPUSceneData, proj) == 64);
 static_assert(offsetof(GPUSceneData, viewproj) == 128);
@@ -277,6 +295,7 @@ static_assert(offsetof(GPUSceneData, shadowEnabled) == 604);
 static_assert(offsetof(GPUSceneData, shadowNormalBiasTexels) == 608);
 static_assert(sizeof(GPUShadowPushConstants) == 64);
 
+static_assert(sizeof(GPUCluster) == 4 * (1 + MAX_LIGHTS_PER_CLUSTER));
 static_assert(sizeof(GPULight) == 64);
 static_assert(offsetof(GPULight, position) == 0);
 static_assert(offsetof(GPULight, range) == 12);

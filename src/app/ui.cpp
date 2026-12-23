@@ -405,6 +405,8 @@ void drawLights(VulkanEngine& engine)
         ImGui::SliderFloat("Normal bias (texels)", &engine.shadows.normalBiasTexels, 0.f, 8.f);
         ImGui::SliderFloat("Depth bias (texels)", &engine.shadows.depthBiasTexels, 0.f, 8.f);
         ImGui::SeparatorText("Lights");
+        ImGui::CheckboxFlags("Cluster shading", &engine.sceneData.clusterShading, 1);
+        ImGui::Combo("Cluster view", &engine.sceneData.clusterDebugView, "Off\0Tiles (x, y)\0Depth slices (z)\0Lights per cluster\0");
         ImGui::DragFloat("Directional scale", &engine.lighting.directionalScale, 0.0001f, 0.f, 100.f, "%.5f",
             ImGuiSliderFlags_Logarithmic);
         ImGui::DragFloat("Point/spot scale", &engine.lighting.punctualScale, 0.00001f, 0.f, 100.f, "%.6f",
