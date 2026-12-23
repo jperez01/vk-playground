@@ -19,6 +19,7 @@
 #include <camera.h>
 #include "cpu_draw_list.h"
 #include "scene.h"
+#include "scene_import.h" // SamplerDesc
 #include "gpu_profiler.h"
 #include "upload_batch.h"
 #include "editor_guides.h"
@@ -240,6 +241,9 @@ public:
 
 	VkSampler defaultSamplerLinear;
 	VkSampler defaultSamplerNearest;
+    std::map<SamplerDesc, VkSampler> materialSamplers; // those that differ from defaultSamplerLinear
+    // Samplers live until cleanup: a file can ask for only a few hundred distinct ones.
+    VkSampler materialSampler(const SamplerDesc& desc);
 	
     GPUSceneData sceneData{};
     LightingSettings lighting;

@@ -285,6 +285,36 @@ void Model::populateLights(const aiScene* scene, const LightNodes& lightNodes, b
     }
 }
 
+// Settings the file leaves out keep the defaults.
+static SamplerDesc gltfSampler(const aiMaterial& material, aiTextureType type, unsigned int slot) {
+    SamplerDesc sampler;
+    auto addressMode = [](int mode) {
+        switch (mode) {
+        case aiTextureMapMode_Clamp: return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        case aiTextureMapMode_Mirror: return VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT;
+        default: return VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        }
+    };
+    int value = 0;
+    if (material.Get(AI_MATKEY_MAPPINGMODE_U(type, slot), value) == aiReturn_SUCCESS) sampler.addressU = addressMode(value);
+    if (material.Get(AI_MATKEY_MAPPINGMODE_V(type, slot), value) == aiReturn_SUCCESS) sampler.addressV = addressMode(value);
+
+    // Assimp passes the filters through as the OpenGL values that glTF stores.
+    constexpr int nearest = 9728, nearestMipNearest = 9984, linearMipNearest = 9985, nearestMipLinear = 9986;
+    if (material.Get(AI_MATKEY_GLTF_MAPPINGFILTER_MAG(type, slot), value) == aiReturn_SUCCESS && value == nearest) {
+        sampler.magFilter = VK_FILTER_NEAREST;
+    }
+    if (material.Get(AI_MATKEY_GLTF_MAPPINGFILTER_MIN(type, slot), value) == aiReturn_SUCCESS) {
+        if (value == nearest || value == nearestMipNearest || value == nearestMipLinear) sampler.minFilter = VK_FILTER_NEAREST;
+        if (value == nearestMipNearest || value == linearMipNearest) sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        if (value < nearestMipNearest) {
+            sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+            sampler.mipmapped = false;
+        }
+    }
+    return sampler;
+}
+
 void Model::populateTextures(const aiScene *scene, bool gltf) {
     materialInfo.reserve(scene->mNumMaterials);
 
@@ -354,9 +384,10 @@ void Model::populateTextures(const aiScene *scene, bool gltf) {
         }
         for (auto& [assimpType, typeName] : textureTypes) {
             auto indices = loadMaterialTextures(scene, material, assimpType);
-            for (uint32_t index : indices) {
-                info.textureIndices.push_back(index);
+            for (uint32_t slot = 0; slot < indices.size(); slot++) {
+                info.textureIndices.push_back(indices[slot]);
                 info.textureFileTypes.push_back(typeName);
+                info.textureSamplers.push_back(gltf ? gltfSampler(*material, assimpType, slot) : SamplerDesc {});
             }
         }
 

@@ -323,10 +323,14 @@ void AssetStreamer::onImported(ParseResult& result)
     }
     job.textureSlots.resize(import.textures.size());
 
-    std::vector<int> slotForTexture(import.textures.size(), -1);
-    auto slotFor = [&](int textureIndex) {
-        int& slot = slotForTexture[textureIndex];
-        if (slot < 0) {
+    // One slot per image and sampler: materials may sample the same image differently.
+    std::map<std::pair<int, SamplerDesc>, int> slotForTexture;
+    auto slotFor = [&](const MaterialTexture& texture) {
+        const int textureIndex = texture.index;
+        const auto [entry, added] = slotForTexture.try_emplace({ textureIndex, texture.sampler }, -1);
+        int& slot = entry->second;
+        if (added) {
+            const VkSampler sampler = engine->materialSampler(texture.sampler);
             VkImageView placeholder = engine->greyImage.imageView;
             switch (import.textures[textureIndex].role) {
             case TextureRole::Color: placeholder = engine->greyImage.imageView; break;
@@ -335,8 +339,8 @@ void AssetStreamer::onImported(ParseResult& result)
             case TextureRole::Emissive: placeholder = engine->blackImage.imageView; break;
             case TextureRole::Scalar: placeholder = engine->whiteImage.imageView; break;
             }
-            slot = engine->reserveGlobalTexture(placeholder, engine->defaultSamplerLinear);
-            job.textureSlots[textureIndex].push_back({ slot, engine->defaultSamplerLinear });
+            slot = engine->reserveGlobalTexture(placeholder, sampler);
+            job.textureSlots[textureIndex].push_back({ slot, sampler });
             scene->textureSlots.push_back(slot);
         }
         return slot;
@@ -347,17 +351,17 @@ void AssetStreamer::onImported(ParseResult& result)
     for (size_t i = 0; i < materialCount; i++) {
         const MaterialImport& material = import.materials[i];
         GPUGLTFMaterial constants = material.constants;
-        constants.colorTexID = material.colorTexture >= 0
+        constants.colorTexID = material.colorTexture.index >= 0
             ? slotFor(material.colorTexture)
             : engine->addGlobalTexture(engine->whiteImage.imageView, engine->defaultSamplerLinear);
-        constants.metalRoughTexID = material.metalRoughTexture >= 0
+        constants.metalRoughTexID = material.metalRoughTexture.index >= 0
             ? slotFor(material.metalRoughTexture)
             : engine->addGlobalTexture(engine->whiteImage.imageView, engine->defaultSamplerLinear);
-        constants.normalTexID = material.normalTexture >= 0 ? slotFor(material.normalTexture) : -1;
-        constants.emissiveTexID = material.emissiveTexture >= 0 ? slotFor(material.emissiveTexture) : -1;
-        constants.metallicTexID = material.metallicTexture >= 0 ? slotFor(material.metallicTexture) : -1;
-        constants.roughnessTexID = material.roughnessTexture >= 0 ? slotFor(material.roughnessTexture) : -1;
-        constants.aoTexID = material.aoTexture >= 0 ? slotFor(material.aoTexture) : -1;
+        constants.normalTexID = material.normalTexture.index >= 0 ? slotFor(material.normalTexture) : -1;
+        constants.emissiveTexID = material.emissiveTexture.index >= 0 ? slotFor(material.emissiveTexture) : -1;
+        constants.metallicTexID = material.metallicTexture.index >= 0 ? slotFor(material.metallicTexture) : -1;
+        constants.roughnessTexID = material.roughnessTexture.index >= 0 ? slotFor(material.roughnessTexture) : -1;
+        constants.aoTexID = material.aoTexture.index >= 0 ? slotFor(material.aoTexture) : -1;
         constantsOut[i] = constants;
 
         auto newMat = std::make_shared<GLTFMaterial>();

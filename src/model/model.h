@@ -52,6 +52,7 @@ struct MaterialInfo {
     std::optional<MetalRoughFactors> metalRough; // glTF metallic-roughness materials only
     std::vector<uint32_t> textureIndices;
     std::vector<std::string> textureFileTypes;
+    std::vector<SamplerDesc> textureSamplers;
     glm::vec3 emissive { 0.f }; // linear emitted radiance color; zero when the file has none
 };
 
