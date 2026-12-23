@@ -68,7 +68,7 @@ Rules:
 | Area | Covered |
 |---|---|
 | Model import | Node tree, shared index buffer, line meshes, point lights, glTF materials, samplers, texture reuse, emissive lights |
-| DDS | Mip layout, DX10 header, rejected files, average color |
+| DDS | Mip layout, DX10 header, size and mip limits, rejected files, average color |
 | Picking | Mouse to ray, ray against box, a node's box |
 | Camera | Movement, opposite keys, pitch limit, view matrix |
 | Culling math | In `exercises/rendering_exercises.cpp` |
@@ -78,15 +78,6 @@ Not covered yet:
 - FBX: units, axes, helper nodes, cone angles
 - OBJ materials, embedded textures, spot and directional lights
 - `CpuDrawList` and `pickNode`, which need a `GpuScene` filled in without a GPU
-
-### Known bug
-
-`parseDds` accepts some corrupt files:
-
-- A width or height near 2^32 overflows the size math, so the file passes the size check with an empty mip.
-- A mip count above what the image size allows passes when the file is long enough. For example, 4x4 with 20 levels.
-
-Both then reach image creation with values Vulkan does not allow. Fix: reject sizes above a sane limit and mip counts above `floor(log2(max(width, height))) + 1`, with a test for each.
 
 ## Step 2: lifetime rules
 

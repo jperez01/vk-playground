@@ -211,7 +211,7 @@ AssetStreamer::DecodeStatus AssetStreamer::decodeTexture(const TextureRequest& r
 
         auto dds = parseDds(header, headerSize, fileSize);
         if (!dds) {
-            fmt::println("Unsupported DDS texture (only 2D BC1-BC5/BC7 are supported) {}", request.filePath);
+            fmt::println("Unsupported or corrupt DDS texture (only 2D BC1-BC5/BC7 are supported) {}", request.filePath);
             return DecodeStatus::Failed;
         }
 

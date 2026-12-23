@@ -103,6 +103,30 @@ TEST_CASE("dds: broken and unsupported files are rejected") {
     CHECK_FALSE(parse(file));
 }
 
+TEST_CASE("dds: sizes and mip counts no image can have are rejected") {
+    // The size math used to overflow here, so these passed the file size check.
+    CHECK_FALSE(parse(makeDds("DXT1", 0xFFFFFFFF, 0xFFFFFFFF, 1, 64)));
+    CHECK_FALSE(parse(makeDds("DXT1", 0xFFFFFFFF, 4, 1, 64)));
+    CHECK_FALSE(parse(makeDds("DXT1", 4, 0xFFFFFFFF, 1, 64)));
+
+    // These files do hold all the data they claim to.
+    CHECK_FALSE(parse(makeDds("DXT1", 16388, 4, 1, 4097 * 8)));
+    CHECK_FALSE(parse(makeDds("DXT1", 4, 4, 4, 4 * 8)));
+    CHECK_FALSE(parse(makeDds("DXT1", 8, 2, 5, 6 * 8)));
+}
+
+TEST_CASE("dds: the largest size and longest mip chain are accepted") {
+    const auto largest = parse(makeDds("DXT1", 16384, 4, 1, 4096 * 8));
+    REQUIRE(largest);
+    CHECK(largest->width == 16384);
+
+    const auto wide = parse(makeDds("DXT1", 8, 2, 4, 5 * 8));  // 8x2, 4x1, 2x1, 1x1
+    REQUIRE(wide);
+    CHECK(wide->mips.size() == 4);
+    CHECK(wide->mips.back().width == 1);
+    CHECK(wide->mips.back().height == 1);
+}
+
 TEST_CASE("dds: unsupported DX10 files are rejected") {
     Bytes file = makeDx10(98, 4, 4, 16);
     REQUIRE(parse(file));
