@@ -12,3 +12,5 @@ Checks: >
   -performance-enum-size
 HeaderFilterRegex: '[\\/](src|shared)[\\/]'
 ExcludeHeaderFilterRegex: '[\\/](third_party|vcpkg[^\\/]*)[\\/]'
+# SDL_endian.h redefines _m_prefetch, which x64 clang now has built in. This guard skips SDL's copy.
+ExtraArgs: ['-D__PRFCHWINTRIN_H']
