@@ -61,8 +61,10 @@ public:
 
 private:
     std::unordered_map<std::string, uint32_t> textureIndexByPath;
-    void populateMeshBuffer(const aiScene* scene);
-    std::unordered_map<std::string, glm::mat4> populateInstances(const aiScene* scene);
+    // Fills `meshes` with the triangle meshes; returns each aiMesh's index there, or nothing for points and lines.
+    std::vector<std::optional<uint32_t>> populateMeshBuffer(const aiScene* scene);
+    std::unordered_map<std::string, glm::mat4> populateInstances(const aiScene* scene,
+        const std::vector<std::optional<uint32_t>>& meshIndices);
     void populateLights(const aiScene* scene, const std::unordered_map<std::string, glm::mat4>& lightNodeWorlds, bool fbx);
     void populateTextures(const aiScene* scene);
 

@@ -15,7 +15,6 @@
 Application::Application() {
 	engine.init();
 
-	mainCamera.releaseKeys();
     mainCamera.position = glm::vec3(4.f, 3.f, 4.f);
     mainCamera.pitch = -glm::atan(3.f / glm::sqrt(32.f));
     mainCamera.yaw = glm::radians(-45.f);
