@@ -5,6 +5,9 @@ cmake_minimum_required (VERSION 3.21)
 
 project ("vulkan_guide")
 
+# clangd and clang-tidy read compile_commands.json.
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
 find_program(SLANGC NAMES slangc HINTS "$ENV{VULKAN_SDK}/Bin" REQUIRED)
 if(NOT EXISTS "${SLANGC}")
     message(FATAL_ERROR "Slang compiler does not exist: ${SLANGC}")

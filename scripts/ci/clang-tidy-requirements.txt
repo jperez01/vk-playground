@@ -1,0 +1,2 @@
+clang-tidy==23.1.8 \
+    --hash=sha256:ff0670e43cca7ef4d8314442e9907ff494ea23916d90fff78c354d320c86fdd3
