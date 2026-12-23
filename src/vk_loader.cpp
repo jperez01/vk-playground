@@ -25,8 +25,8 @@ std::vector<SceneLight> generateEmissiveLights(const Model& model, const SceneIm
         if (glm::max(factor.x, glm::max(factor.y, factor.z)) <= 0.f) continue;
 
         glm::vec3 average(1.f); // textures that cannot be read on the CPU count as white
-        if (material.emissiveTexture >= 0) {
-            const std::string& path = import.textures[material.emissiveTexture].filePath;
+        if (material.emissiveTexture.index >= 0) {
+            const std::string& path = import.textures[material.emissiveTexture.index].filePath;
             auto cached = textureAverages.find(path);
             if (cached == textureAverages.end()) {
                 const auto color = path.empty() ? std::nullopt : ddsAverageLinearColor(path);
@@ -208,16 +208,18 @@ std::optional<SceneImport> importModel(const std::string& filePath)
         for (size_t t = 0; t < info.textureIndices.size(); t++) {
             const std::string& type = info.textureFileTypes[t];
             const uint32_t textureIndex = info.textureIndices[t];
-            if (type == "texture_diffuse" && material.colorTexture < 0) {
-                material.colorTexture = bindTexture(textureIndex, TextureRole::Color);
-            } else if (type == "texture_specular" && material.metalRoughTexture < 0) {
-                material.metalRoughTexture = bindTexture(textureIndex, TextureRole::MetalRough);
-            } else if (type == "texture_normal" && material.normalTexture < 0) {
-                material.normalTexture = bindTexture(textureIndex, TextureRole::Normal);
-            } else if (type == "texture_emissive" && material.emissiveTexture < 0) {
-                material.emissiveTexture = bindTexture(textureIndex, TextureRole::Emissive);
-            } else if (type == "texture_ao" && material.aoTexture < 0) {
-                material.aoTexture = bindTexture(textureIndex, TextureRole::Scalar);
+            const SamplerDesc& sampler = info.textureSamplers[t];
+            auto bind = [&](TextureRole role) { return MaterialTexture { bindTexture(textureIndex, role), sampler }; };
+            if (type == "texture_diffuse" && material.colorTexture.index < 0) {
+                material.colorTexture = bind(TextureRole::Color);
+            } else if (type == "texture_specular" && material.metalRoughTexture.index < 0) {
+                material.metalRoughTexture = bind(TextureRole::MetalRough);
+            } else if (type == "texture_normal" && material.normalTexture.index < 0) {
+                material.normalTexture = bind(TextureRole::Normal);
+            } else if (type == "texture_emissive" && material.emissiveTexture.index < 0) {
+                material.emissiveTexture = bind(TextureRole::Emissive);
+            } else if (type == "texture_ao" && material.aoTexture.index < 0) {
+                material.aoTexture = bind(TextureRole::Scalar);
             } else if (type == "texture_metallic" && metallicModelIndex < 0) {
                 metallicModelIndex = textureIndex;
             } else if (type == "texture_roughness" && roughnessModelIndex < 0) {
@@ -227,10 +229,10 @@ std::optional<SceneImport> importModel(const std::string& filePath)
         // One file reported as both metalness and roughness is a packed glTF-style map (G/B channels), not two
         // single-channel maps; sampling its R channel would be wrong, so it is ignored.
         if (metallicModelIndex >= 0 && metallicModelIndex != roughnessModelIndex) {
-            material.metallicTexture = bindTexture(static_cast<uint32_t>(metallicModelIndex), TextureRole::Scalar);
+            material.metallicTexture.index = bindTexture(static_cast<uint32_t>(metallicModelIndex), TextureRole::Scalar);
         }
         if (roughnessModelIndex >= 0 && metallicModelIndex != roughnessModelIndex) {
-            material.roughnessTexture = bindTexture(static_cast<uint32_t>(roughnessModelIndex), TextureRole::Scalar);
+            material.roughnessTexture.index = bindTexture(static_cast<uint32_t>(roughnessModelIndex), TextureRole::Scalar);
         }
     }
     for (size_t i = 0; i < import.materials.size(); i++) {
@@ -239,18 +241,18 @@ std::optional<SceneImport> importModel(const std::string& filePath)
         constants = {};
         constants.colorFactors = glm::vec4(1.f);
         // Metalness defaults to a dielectric and roughness to 0.8 unless a map provides them; a map drives its channel at full scale.
-        const bool hasOrm = material.metalRoughTexture >= 0;
-        const float metallicFactor = hasOrm || material.metallicTexture >= 0 ? 1.f : 0.f;
-        const float roughnessFactor = hasOrm || material.roughnessTexture >= 0 ? 1.f : 0.8f;
+        const bool hasOrm = material.metalRoughTexture.index >= 0;
+        const float metallicFactor = hasOrm || material.metallicTexture.index >= 0 ? 1.f : 0.f;
+        const float roughnessFactor = hasOrm || material.roughnessTexture.index >= 0 ? 1.f : 0.8f;
         constants.metal_rough_factors = glm::vec4(metallicFactor, roughnessFactor, 1.f, 1.f);
         constants.normalTexID = -1;
         constants.emissiveTexID = constants.metallicTexID = constants.roughnessTexID = constants.aoTexID = -1;
-        constants.flags = material.colorTexture >= 0 ? MATERIAL_FLAG_PBR_TEXTURES : 0;
+        constants.flags = material.colorTexture.index >= 0 ? MATERIAL_FLAG_PBR_TEXTURES : 0;
 
         glm::vec3 emissive(0.f);
         bool gltf = false;
         // Other formats have no alpha mode: a textured material cuts out mostly transparent texels.
-        float alphaCutoff = material.colorTexture >= 0 ? 0.5f : 0.f;
+        float alphaCutoff = material.colorTexture.index >= 0 ? 0.5f : 0.f;
         if (i < model.materialInfo.size()) {
             const MaterialInfo& info = model.materialInfo[i];
             material.name = info.name;
@@ -264,7 +266,6 @@ std::optional<SceneImport> importModel(const std::string& filePath)
                 if (info.twoSided) constants.flags |= MATERIAL_FLAG_TWO_SIDED;
             }
             if (info.metalRough) {
-                // The file's factors replace the guesses above, and apply with or without maps.
                 constants.colorFactors = info.metalRough->baseColor;
                 constants.metal_rough_factors.x = info.metalRough->metallic;
                 constants.metal_rough_factors.y = info.metalRough->roughness;
@@ -273,7 +274,7 @@ std::optional<SceneImport> importModel(const std::string& filePath)
         }
         if (gltf) constants.flags |= MATERIAL_FLAG_GLTF_MAPS;
         // An emissive map with no emissive color (FBX often leaves it black) still has to show. In glTF black means off.
-        if (!gltf && material.emissiveTexture >= 0 && glm::max(emissive.x, glm::max(emissive.y, emissive.z)) <= 0.f) emissive = glm::vec3(1.f);
+        if (!gltf && material.emissiveTexture.index >= 0 && glm::max(emissive.x, glm::max(emissive.y, emissive.z)) <= 0.f) emissive = glm::vec3(1.f);
         constants.emissiveFactors = glm::vec4(emissive, alphaCutoff);
     }
 

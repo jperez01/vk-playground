@@ -23,16 +23,33 @@ struct TextureRequest {
     bool srgb { false };                 // true only for Color and Emissive
 };
 
+// How a material samples one texture. The defaults are those of the engine's default linear sampler.
+struct SamplerDesc {
+    VkSamplerAddressMode addressU { VK_SAMPLER_ADDRESS_MODE_REPEAT };
+    VkSamplerAddressMode addressV { VK_SAMPLER_ADDRESS_MODE_REPEAT };
+    VkFilter magFilter { VK_FILTER_LINEAR };
+    VkFilter minFilter { VK_FILTER_LINEAR };
+    VkSamplerMipmapMode mipmapMode { VK_SAMPLER_MIPMAP_MODE_LINEAR };
+    bool mipmapped { true }; // false reads the top level only
+
+    auto operator<=>(const SamplerDesc&) const = default;
+};
+
+struct MaterialTexture {
+    int index { -1 }; // into SceneImport::textures, -1 = none
+    SamplerDesc sampler;
+};
+
 struct MaterialImport {
     std::string name;                    // may be empty or repeat
     GPUGLTFMaterial constants {};        // factors + flags; the *TexID fields are filled at registration
-    int colorTexture { -1 };             // index into SceneImport::textures, -1 = none
-    int metalRoughTexture { -1 };
-    int normalTexture { -1 };
-    int emissiveTexture { -1 };
-    int metallicTexture { -1 };
-    int roughnessTexture { -1 };
-    int aoTexture { -1 };
+    MaterialTexture colorTexture;
+    MaterialTexture metalRoughTexture;
+    MaterialTexture normalTexture;
+    MaterialTexture emissiveTexture;
+    MaterialTexture metallicTexture;
+    MaterialTexture roughnessTexture;
+    MaterialTexture aoTexture;
 };
 
 struct SurfaceImport {
@@ -57,7 +74,7 @@ struct SceneImport {
     std::vector<Vertex> vertices;          // all meshes share one vertex buffer and one index buffer
     std::vector<uint32_t> indices;         // already offset by each mesh's first vertex
     std::vector<MeshImport> meshes;
-    std::vector<NodeImport> nodes;         // the file's tree
+    std::vector<NodeImport> nodes;
     std::vector<MaterialImport> materials; // never empty: one default material is appended if the file has none
     std::vector<TextureRequest> textures;  // only textures some material binds
     std::vector<SceneLight> lights;

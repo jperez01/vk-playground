@@ -7,7 +7,7 @@
 struct ShadowVertexOutput {
     [[vk::location(0)]] float2 outTexCoords;
     [[vk::location(1)]] nointerpolation int outColorTexID;
-    [[vk::location(2)]] float outAlphaFactor; // base color factor times vertex color
+    [[vk::location(2)]] float outAlphaFactor;
     [[vk::location(3)]] nointerpolation float outAlphaCutoff;
     float4 gl_Position : SV_Position;
 };

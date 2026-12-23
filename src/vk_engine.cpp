@@ -206,6 +206,10 @@ void VulkanEngine::cleanup()
 	if (defaultSamplerNearest != VK_NULL_HANDLE) {
 		vkDestroySampler(device, defaultSamplerNearest, nullptr);
 	}
+	for (const auto& [desc, sampler] : materialSamplers) {
+		vkDestroySampler(device, sampler, nullptr);
+	}
+	materialSamplers.clear();
 
 	vkDestroyPipeline(device, postProcessPipeline, nullptr);
 	vkDestroyPipelineLayout(device, postProcessPipelineLayout, nullptr);
@@ -717,7 +721,6 @@ void recordGuidesAndTransparent(VkCommandBuffer cmd, SurfaceBinder& binder, VkDe
 }
 
 
-// `transform` places the light in the world (LoadedScene::lightTransform).
 GPULight toGpuLight(const SceneLight& light, const glm::mat4& transform, float unitsPerMeter, const LightingSettings& settings)
 {
     // Intensity is defined per meter^2; shader distances are world units.
@@ -1460,7 +1463,6 @@ void MeshPipelines::buildPipelines(VulkanEngine* engine)
 	// finally build the pipeline
     const VkPipeline opaquePipeline = pipelineBuilder.buildPipeline(engine->device);
 
-	// create the blended variant (only blending differs; depth/cull are dynamic)
 	pipelineBuilder.enableBlendingAlphaBlend();
     const VkPipeline blendedPipeline = pipelineBuilder.buildPipeline(engine->device);
 
@@ -1517,6 +1519,25 @@ void MeshPipelines::clearResources(VkDevice device)
     vkDestroyPipeline(device, blended.pipeline, nullptr);
     vkDestroyPipelineLayout(device, opaque.layout, nullptr);
     *this = {};
+}
+
+VkSampler VulkanEngine::materialSampler(const SamplerDesc& desc)
+{
+    if (desc == SamplerDesc {}) return defaultSamplerLinear;
+    const auto [entry, added] = materialSamplers.try_emplace(desc, VK_NULL_HANDLE);
+    if (added) {
+        VkSamplerCreateInfo info { .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
+        info.magFilter = desc.magFilter;
+        info.minFilter = desc.minFilter;
+        info.mipmapMode = desc.mipmapMode;
+        info.addressModeU = desc.addressU;
+        info.addressModeV = desc.addressV;
+        // 0.25 with a nearest mip mode reads only the top level and still tells magnification from minification.
+        info.maxLod = desc.mipmapped ? VK_LOD_CLAMP_NONE : 0.25f;
+        if (desc.mipmapped) vkutil::applyAnisotropy(info, maxSamplerAnisotropy);
+        VK_CHECK(vkCreateSampler(device, &info, nullptr, &entry->second));
+    }
+    return entry->second;
 }
 
 void VulkanEngine::writeGlobalTexture(VkDescriptorSet set, int slot, VkImageView view, VkSampler sampler)

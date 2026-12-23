@@ -13,9 +13,9 @@ struct VertexOutput {
     [[vk::location(4)]] nointerpolation float4 outMetalRoughFactors; // metal_rough_factors
     [[vk::location(5)]] nointerpolation int4 outExtraTextureIDs; // x: emissive, y: metallic, z: roughness, w: occlusion (-1: none)
     [[vk::location(6)]] nointerpolation float3 outEmissive;
-    [[vk::location(7)]] float4 outColorFactor; // base color factor times vertex color
+    [[vk::location(7)]] float4 outColorFactor;
     [[vk::location(8)]] nointerpolation float outAlphaCutoff;
-    [[vk::location(9)]] nointerpolation uint outMirrored; // the transform flips winding
+    [[vk::location(9)]] nointerpolation uint outMirrored;
     float4 gl_Position : SV_Position;
 };
 
@@ -247,10 +247,8 @@ void fragmentMain(
 ) {
     float4 baseColor = globalTextures[input.outTextureIDs.x].Sample(input.outTexCoords);
     baseColor *= input.outColorFactor;
-    // Cutoff 0 keeps every texel.
     const bool cutOut = baseColor.w < input.outAlphaCutoff;
     const float alpha = (input.outTextureIDs.w & MATERIAL_FLAG_ALPHA_BLEND) != 0 ? baseColor.w : 1.0f;
-    // A two-sided surface seen from behind is lit with its normal reversed.
     const bool backFace = (input.outTextureIDs.w & MATERIAL_FLAG_TWO_SIDED) != 0 && isFrontFace == (input.outMirrored != 0);
     const float facing = backFace ? -1.0f : 1.0f;
 

@@ -75,7 +75,6 @@ void Application::run() {
         }
 
         if (freezeRendering) {
-            // Sleep until the next event instead of spinning while minimized.
             if (!bQuit) SDL_WaitEvent(nullptr);
             continue;
         }

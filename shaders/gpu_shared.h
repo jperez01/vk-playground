@@ -72,8 +72,8 @@
 #define MATERIAL_FLAG_PBR_TEXTURES    1
 // Maps follow glTF instead: +green points up in normal maps, and the ORM map's red channel is not occlusion.
 #define MATERIAL_FLAG_GLTF_MAPS       2
-#define MATERIAL_FLAG_ALPHA_BLEND     4 // drawn in the blended pass with the base color's alpha
-#define MATERIAL_FLAG_TWO_SIDED       8 // back faces are drawn, lit with the reversed normal
+#define MATERIAL_FLAG_ALPHA_BLEND     4
+#define MATERIAL_FLAG_TWO_SIDED       8
 
 // Per object id, immutable between scene rebuilds: local bounds plus the draw's index range.
 struct GPUCullData {

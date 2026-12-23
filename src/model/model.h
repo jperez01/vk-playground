@@ -17,7 +17,7 @@
 #include "dds.h"
 #include "vk_types.h"
 #include "scene.h"
-#include "scene_import.h" // NodeImport
+#include "scene_import.h"
 
 struct Mesh {
     std::vector<Vertex> vertices;
@@ -52,6 +52,7 @@ struct MaterialInfo {
     std::optional<MetalRoughFactors> metalRough; // glTF metallic-roughness materials only
     std::vector<uint32_t> textureIndices;
     std::vector<std::string> textureFileTypes;
+    std::vector<SamplerDesc> textureSamplers;
     glm::vec3 emissive { 0.f }; // linear emitted radiance color; zero when the file has none
 };
 

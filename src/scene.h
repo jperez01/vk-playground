@@ -102,7 +102,6 @@ struct LoadedScene {
 
     std::vector<int> textureSlots; // global texture slots this scene owns
 
-    // The transform that places `light` in the world.
     glm::mat4 lightTransform(const SceneLight& light) const
     {
         return light.node < 0 ? glm::mat4(1.f) : nodes[light.node]->worldTransform;

@@ -35,7 +35,6 @@ void Camera::processSDLEvent(SDL_Event& e)
 
     if (e.type == SDL_MOUSEMOTION) {
         yaw += (float)e.motion.xrel / 200.f;
-        // Stop at straight up and down so the view never turns upside down.
         pitch = glm::clamp(pitch - (float)e.motion.yrel / 200.f, -glm::half_pi<float>(), glm::half_pi<float>());
     }
 }
