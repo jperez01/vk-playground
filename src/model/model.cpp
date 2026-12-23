@@ -13,6 +13,8 @@
 #include <unordered_set>
 #include <numeric>
 #include <assimp/Importer.hpp>
+#include <assimp/config.h>
+#include <assimp/mesh.h>
 #include <assimp/metadata.h>
 #include <assimp/postprocess.h>
 #include <glm/gtc/type_ptr.hpp>
@@ -59,6 +61,8 @@ Model::Model(const std::string& filePath) {
     overallPath = (std::filesystem::path(filePath).parent_path() / "").string();
 
     Assimp::Importer importer;
+    // The renderer draws triangles only; SortByPType drops these after splitting mixed meshes.
+    importer.SetPropertyInteger(AI_CONFIG_PP_SBP_REMOVE, aiPrimitiveType_POINT | aiPrimitiveType_LINE);
     // FlipUVs: FBX/OBJ put v=0 at the bottom, Vulkan samples image row 0 (the top of the file) at v=0.
     unsigned int flags = aiProcess_Triangulate | aiProcess_GenNormals | aiProcess_JoinIdenticalVertices | aiProcess_SortByPType
         | aiProcess_FlipUVs;

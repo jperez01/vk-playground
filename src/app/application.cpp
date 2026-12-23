@@ -15,7 +15,7 @@
 Application::Application() {
 	engine.init();
 
-	mainCamera.velocity = glm::vec3(0.f);
+	mainCamera.releaseKeys();
     mainCamera.position = glm::vec3(4.f, 3.f, 4.f);
     mainCamera.pitch = -glm::atan(3.f / glm::sqrt(32.f));
     mainCamera.yaw = glm::radians(-45.f);
@@ -71,11 +71,15 @@ void Application::run() {
                 mainCamera.processSDLEvent(e);
             }
             if (io.WantTextInput || (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_LOST)) {
-                mainCamera.velocity = glm::vec3(0.f);
+                mainCamera.releaseKeys();
             }
         }
 
-        if (freezeRendering) continue;
+        if (freezeRendering) {
+            // Sleep until the next event instead of spinning while minimized.
+            if (!bQuit) SDL_WaitEvent(nullptr);
+            continue;
+        }
 
         mainCamera.update(deltaSeconds);
         engine.run(mainCamera);
