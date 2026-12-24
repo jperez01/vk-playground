@@ -158,7 +158,9 @@ Swapchain recreation defers while minimized or when the drawable/surface extent 
 | **Files / Inspector** pane | Select a loaded model to inspect its source path, format, and resource counts |
 | **View** menu | Show/hide panes or **Reset Layout** to restore the default workspace |
 | **View → Grid / Axes** | Independently toggle the editor ground grid and world axes |
-| **View → View mode** | Show one input of the picture instead of the lit scene: base color, normal, roughness, metalness, occlusion, emissive, vertex normal, UV, depth, wireframe or light clusters. Post-processing is off in these modes, so values are exact: roughness 0.5 is 128 of 255 |
+| **View → View mode** | Show one part of the picture instead of the lit scene: lighting only, base color, normal, roughness, metalness, occlusion, emissive, vertex normal, UV, texture density, depth, wireframe, shadow cascades or light clusters. All except lighting only skip post-processing, so values are exact: roughness 0.5 is 128 of 255 |
+| | **Texture density:** green is one texel per pixel, blue is too few (blurry), red is more than the screen can show, gray has no color texture |
+| | **Shadow cascades:** red, green and blue from near to far, darker in shadow; gray has no shadow map |
 | **View → Culling** | Choose **None** (unculled reference), **CPU frustum** (default), or **GPU frustum** (a compute shader decides visibility; Stats then show the shader's visible draw and triangle counts, two frames late) |
 | **Gizmo** menu | Choose Translate, Rotate, or Scale; toggle local/world axes (scaling always uses local axes) |
 | Object gizmo handles | Left-drag the selected node's arrows, planes, rings, or scale handles |

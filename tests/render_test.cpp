@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -226,6 +227,36 @@ double shareOfColor(const Image& image, const std::array<int, 3>& color) {
     return static_cast<double>(matching) / (static_cast<double>(image.rgb.size()) / 3.0);
 }
 
+// Faces the camera. OBJ materials without a texture are plain white.
+struct Square {
+    std::string name = "square";
+    glm::vec2 low{-2.f, -1.f};
+    glm::vec2 high{2.f, 3.f};
+    float z = 0.f;
+    float textureRepeats = 1.f;
+    std::string texture;
+};
+
+std::string writeSquare(const TempDir& files, const Square& square) {
+    std::ostringstream obj;
+    obj << "mtllib " << square.name << ".mtl\nusemtl material\nvn 0 0 1\n";
+    for (const glm::vec2 corner : {glm::vec2(0, 0), glm::vec2(1, 0), glm::vec2(1, 1), glm::vec2(0, 1)}) {
+        const glm::vec2 position = glm::mix(square.low, square.high, corner);
+        const glm::vec2 uv = corner * square.textureRepeats;
+        obj << "v " << position.x << ' ' << position.y << ' ' << square.z << "\nvt " << uv.x << ' ' << uv.y << '\n';
+    }
+    obj << "f 1/1/1 2/2/1 3/3/1 4/4/1\n";
+    const std::string map = square.texture.empty() ? "" : "map_Kd " + square.texture + "\n";
+    files.write(square.name + ".mtl", "newmtl material\nKd 1 1 1\n" + map);
+    return files.write(square.name + ".obj", obj.str());
+}
+
+void writeTexture(const TempDir& files, const std::string& name, const std::array<uint8_t, 3>& color) {
+    Image image{64, 64, {}};
+    for (int i = 0; i < 64 * 64; i++) image.rgb.insert(image.rgb.end(), color.begin(), color.end());
+    writePng(files.file(name), image);
+}
+
 }  // namespace
 
 // Without this, a missing validation layer would make every other test pass.
@@ -357,15 +388,8 @@ TEST_CASE("render: opaque, blended and cutout materials match the approved pictu
 }
 
 TEST_CASE("render: materials without PBR textures get exact diffuse light") {
-    // A 4x4 square that faces the camera. OBJ materials without textures are plain white.
     const TempDir files;
-    files.write("square.mtl", "newmtl plain\nKd 1 1 1\n");
-    const std::string square = files.write("square.obj",
-                                           "mtllib square.mtl\n"
-                                           "v -2 -1 0\nv 2 -1 0\nv 2 3 0\nv -2 3 0\n"
-                                           "vn 0 0 1\n"
-                                           "usemtl plain\n"
-                                           "f 1//1 2//1 3//1 4//1\n");
+    const std::string square = writeSquare(files, {});
     TestRenderer renderer;
     VulkanEngine& engine = *renderer.engine;
     renderer.load(square);
@@ -452,7 +476,76 @@ TEST_CASE("render: wireframe draws only lines, the same in every culling mode") 
     }
 }
 
-TEST_CASE("render: post-processing changes only the lit view") {
+TEST_CASE("render: the shadow cascade view shows the cascade and its shadows") {
+    const TempDir files;
+    TestRenderer renderer;
+    VulkanEngine& engine = *renderer.engine;
+    renderer.load(writeSquare(files, {}));
+    renderer.load(writeSquare(files, {.name = "blocker", .low = {-0.5f, 2.f}, .high = {0.5f, 3.f}, .z = 1.f}));
+    engine.sceneData.sunlightDirection = {0.f, -0.6f, -0.8f, 0.f};
+    engine.sceneData.viewMode = VIEW_MODE_SHADOW_CASCADES;
+    const auto draw = [&](float shadowDistance) {
+        engine.shadows.distance = shadowDistance;
+        renderer.drawPictureFrames();
+        return renderer.capture();
+    };
+
+    // The square is 7 units away. Each distance puts it in another cascade, and the last one leaves it out.
+    const Image nearest = draw(100.f);
+    CHECK(shareOfColor(nearest, {255, 0, 0}) > 0.05);
+    CHECK(shareOfColor(nearest, {51, 0, 0}) > 0.003);
+    CHECK(shareOfColor(draw(40.f), {0, 255, 0}) > 0.05);
+    CHECK(shareOfColor(draw(20.f), {0, 0, 255}) > 0.05);
+    CHECK(shareOfColor(draw(5.f), {128, 128, 128}) > 0.05);
+
+    engine.shadows.enabled = false;
+    CHECK(shareOfColor(draw(100.f), {128, 128, 128}) > 0.05);
+}
+
+TEST_CASE("render: the texture density view compares texels with pixels") {
+    const TempDir files;
+    writeTexture(files, "color.png", {255, 255, 255});
+    TestRenderer renderer;
+    VulkanEngine& engine = *renderer.engine;
+    engine.sceneData.viewMode = VIEW_MODE_TEXTURE_DENSITY;
+    renderer.drawPictureFrames();
+    const float pixelsPerUnit = std::abs(engine.sceneData.proj[1][1]) * kHeight / 2.f / renderer.camera.position.z;
+    const float squarePixels = 4.f * pixelsPerUnit;
+
+    const auto draw = [&](const Square& square) {
+        renderer.load(writeSquare(files, square));
+        renderer.drawPictureFrames();
+        return renderer.capture();
+    };
+    const auto drawDensity = [&](float texelsPerPixel) {
+        return draw({.textureRepeats = texelsPerPixel * squarePixels / 64.f, .texture = "color.png"});
+    };
+    CHECK(shareOfColor(drawDensity(0.25f), {0, 0, 255}) > 0.05);
+    CHECK(shareOfColor(drawDensity(1.f), {0, 255, 0}) > 0.05);
+    CHECK(shareOfColor(drawDensity(2.f), {128, 128, 0}) > 0.05);
+    CHECK(shareOfColor(drawDensity(4.f), {255, 0, 0}) > 0.05);
+    CHECK(shareOfColor(draw({}), {128, 128, 128}) > 0.05);
+}
+
+TEST_CASE("render: the lighting only view ignores base color") {
+    const TempDir files;
+    TestRenderer renderer;
+    const auto draw = [&](const std::array<uint8_t, 3>& color, int mode) {
+        writeTexture(files, "color.png", color);
+        renderer.load(writeSquare(files, {.texture = "color.png"}));
+        renderer.engine->sceneData.viewMode = mode;
+        renderer.drawPictureFrames();
+        return renderer.capture();
+    };
+    const std::array<uint8_t, 3> red{255, 0, 0};
+    const std::array<uint8_t, 3> green{0, 255, 0};
+    CHECK(draw(red, VIEW_MODE_LIT) != draw(green, VIEW_MODE_LIT));
+    const Image expected = draw(red, VIEW_MODE_LIGHTING_ONLY);
+    draw(green, VIEW_MODE_LIGHTING_ONLY);
+    renderer.checkSamePicture(expected, "lighting-only");
+}
+
+TEST_CASE("render: post-processing changes only the views that show lighting") {
     TestRenderer renderer;
     renderer.load(assetPath("OrientationTest.glb"));
     const PostSettings defaults;
@@ -467,6 +560,9 @@ TEST_CASE("render: post-processing changes only the lit view") {
     };
     const Image lit = draw(VIEW_MODE_LIT, defaults);
     CHECK(draw(VIEW_MODE_LIT, strong) != lit);
+    const Image lightingOnly = draw(VIEW_MODE_LIGHTING_ONLY, defaults);
+    CHECK(lightingOnly != lit);
+    CHECK(draw(VIEW_MODE_LIGHTING_ONLY, strong) != lightingOnly);
     for (int mode = VIEW_MODE_BASE_COLOR; mode <= VIEW_MODE_CLUSTER_LIGHTS; mode++) {
         const Image expected = draw(mode, defaults);
         CHECK(expected != lit);
@@ -498,6 +594,14 @@ TEST_CASE("render: the normal view matches the approved picture") {
 
 TEST_CASE("render: the wireframe view matches the approved picture") {
     checkViewModePicture(VIEW_MODE_WIREFRAME, "view-wireframe");
+}
+
+TEST_CASE("render: the lighting only view matches the approved picture") {
+    checkViewModePicture(VIEW_MODE_LIGHTING_ONLY, "view-lighting-only");
+}
+
+TEST_CASE("render: the texture density view matches the approved picture") {
+    checkViewModePicture(VIEW_MODE_TEXTURE_DENSITY, "view-texture-density");
 }
 
 TEST_CASE("render: closing during a load is clean") {

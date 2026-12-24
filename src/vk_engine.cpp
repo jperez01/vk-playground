@@ -414,7 +414,7 @@ void VulkanEngine::recordDepthPyramidPass(VkCommandBuffer cmd) {
 }
 
 PostSettings VulkanEngine::activePostSettings() const {
-    if (sceneData.viewMode == VIEW_MODE_LIT) return post;
+    if (usesPostProcessing(sceneData.viewMode)) return post;
     return {.exposure = 1.f, .tonemapOperator = TONEMAP_NONE, .bloom = {.enabled = false}};
 }
 
