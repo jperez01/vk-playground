@@ -3,6 +3,7 @@
 #include <doctest.h>
 
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <memory>
 #include <stdexcept>
@@ -11,26 +12,41 @@
 #include <vector>
 
 #include <SDL.h>
+#include <glm/gtc/packing.hpp>
 #include <imgui.h>
 
 #include <vk_engine.h>
+#include <vk_resources.h>
+
+#include "image.h"
 
 namespace {
 
-// Opaque, blended and alpha-tested materials.
-std::string modelPath() {
-    return std::filesystem::absolute(TEST_ASSETS "/AlphaBlendModeTest.glb").lexically_normal().string();
+std::string assetPath(const std::string& name) {
+    return std::filesystem::absolute(std::filesystem::path(TEST_ASSETS) / name).lexically_normal().string();
 }
+
+// AlphaBlendModeTest.glb: opaque, blended and alpha-tested materials.
 constexpr int kModelTextures = 4;
 constexpr int kModelSurfaces = 9;
 constexpr int kModelTriangles = 61;
+
+// The smallest window the engine allows.
+constexpr int kWidth = 640;
+constexpr int kHeight = 480;
+
+// How far a picture may be from its approved image: drivers and compilers round differently.
+constexpr int kTolerance = 5;  // of 255, per channel
+constexpr double kMaxDifferingPixels = 0.001;
 
 class TestRenderer {
 public:
     TestRenderer() : engine(std::make_unique<VulkanEngine>()) {
         engine->init({.validation = true, .showWindow = false});
         ImGui::GetIO().IniFilename = nullptr;  // do not read or write the user's layout
-        camera.position = {0.f, 1.f, 7.f};     // sees the whole model
+        SDL_SetWindowSize(engine->window, kWidth, kHeight);
+        engine->resizeRequested = true;
+        camera.position = {0.f, 1.f, 7.f};  // sees the whole model
     }
     ~TestRenderer() {
         engine->cleanup();
@@ -51,18 +67,19 @@ public:
         }
     }
 
-    void finishLoading() {
+    void finishLoading(const std::string& path) {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(1);
-        while (engine->assetStreamer.isLoading(model)) {
+        while (engine->assetStreamer.isLoading(path)) {
             if (std::chrono::steady_clock::now() > deadline) throw std::runtime_error("The model did not load in time");
             drawFrames(1);
         }
     }
 
-    void load() {
-        REQUIRE(engine->assetStreamer.requestLoad(model));
-        finishLoading();
+    void load(const std::string& path) {
+        REQUIRE(engine->assetStreamer.requestLoad(path));
+        finishLoading(path);
     }
+    void load() { load(model); }
 
     // GPU culling reports its counts a few frames late.
     void checkWholeModelIsDrawn() {
@@ -71,13 +88,122 @@ public:
         CHECK(engine->stats.triangleCount == kModelTriangles);
     }
 
+    // The last frame after tone mapping, without the editor panels.
+    Image capture() {
+        VkDevice device = engine->device;
+        VK_CHECK(vkDeviceWaitIdle(device));
+        const VkExtent2D size = engine->drawExtent;
+        const size_t pixels = size_t(size.width) * size.height;
+        const AllocatedBuffer readback =
+            vkutil::createBuffer(engine->allocator, pixels * sizeof(uint64_t), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                 VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT);
+
+        const VkCommandPoolCreateInfo poolInfo{.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+                                               .queueFamilyIndex = engine->graphicsQueueFamily};
+        VkCommandPool pool = VK_NULL_HANDLE;
+        VK_CHECK(vkCreateCommandPool(device, &poolInfo, nullptr, &pool));
+        const VkCommandBufferAllocateInfo allocateInfo{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+                                                       .commandPool = pool,
+                                                       .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+                                                       .commandBufferCount = 1};
+        VkCommandBuffer cmd = VK_NULL_HANDLE;
+        VK_CHECK(vkAllocateCommandBuffers(device, &allocateInfo, &cmd));
+        const VkCommandBufferBeginInfo beginInfo{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                                                 .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+        VK_CHECK(vkBeginCommandBuffer(cmd, &beginInfo));
+        const VkBufferImageCopy region{.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                                       .imageExtent = {size.width, size.height, 1}};
+        // The blit to the window leaves the image in this layout.
+        vkCmdCopyImageToBuffer(cmd, engine->postProcessingImage.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                               readback.buffer, 1, &region);
+        const VkMemoryBarrier2 toHost{.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+                                      .srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
+                                      .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                      .dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT,
+                                      .dstAccessMask = VK_ACCESS_2_HOST_READ_BIT};
+        const VkDependencyInfo dependency{
+            .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &toHost};
+        vkCmdPipelineBarrier2(cmd, &dependency);
+        VK_CHECK(vkEndCommandBuffer(cmd));
+        const VkSubmitInfo submit{
+            .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd};
+        VK_CHECK(vkQueueSubmit(engine->graphicsQueue, 1, &submit, VK_NULL_HANDLE));
+        VK_CHECK(vkQueueWaitIdle(engine->graphicsQueue));
+        vkDestroyCommandPool(device, pool, nullptr);
+
+        VK_CHECK(vmaInvalidateAllocation(engine->allocator, readback.allocation, 0, VK_WHOLE_SIZE));
+        const auto* halves = static_cast<const uint16_t*>(readback.info.pMappedData);
+        Image image{static_cast<int>(size.width), static_cast<int>(size.height), {}};
+        image.rgb.reserve(pixels * 3);
+        for (size_t i = 0; i < pixels; i++) {
+            for (size_t channel = 0; channel < 3; channel++) {
+                const float value = glm::clamp(glm::unpackHalf1x16(halves[i * 4 + channel]), 0.f, 1.f);
+                image.rgb.push_back(static_cast<uint8_t>(std::lround(value * 255.f)));
+            }
+        }
+        return image;
+    }
+
+    bool usesCpuDriver() const {
+        VkPhysicalDeviceProperties gpu{};
+        vkGetPhysicalDeviceProperties(engine->chosenGPU, &gpu);
+        return gpu.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
+    }
+
+    // Compares the last frame with tests/approved/<name>.png. The approved images come from CI's CPU driver, so other
+    // drivers only get a warning.
+    void checkPicture(const std::string& name) {
+        const Image actual = capture();
+        const std::filesystem::path output = std::filesystem::path(RENDER_OUTPUT);
+        writePng(output / (name + "-actual.png"), actual);
+
+        const std::optional<Image> approved = readPng(std::filesystem::path(APPROVED_IMAGES) / (name + ".png"));
+        REQUIRE_MESSAGE(approved, "No approved image for " << name << ". See docs/TESTING_PLAN.md.");
+        REQUIRE(actual.width == approved->width);
+        REQUIRE(actual.height == approved->height);
+        const double differing = differingPixels(actual, *approved, kTolerance);
+        if (differing > kMaxDifferingPixels) {
+            writePng(output / (name + "-approved.png"), *approved);
+            writePng(output / (name + "-difference.png"), differenceImage(actual, *approved));
+        }
+
+        INFO("Pictures are in ", output.string());
+        if (usesCpuDriver()) {
+            CHECK(differing <= kMaxDifferingPixels);
+        } else {
+            WARN(differing <= kMaxDifferingPixels);
+        }
+    }
+
+    // Compares the last frame with a picture from the same run.
+    void checkSamePicture(const Image& expected, const std::string& name) {
+        const Image actual = capture();
+        const double differing = differingPixels(actual, expected, 0);
+        if (differing > 0.0) {
+            const std::filesystem::path output = std::filesystem::path(RENDER_OUTPUT);
+            writePng(output / (name + "-actual.png"), actual);
+            writePng(output / (name + "-expected.png"), expected);
+            writePng(output / (name + "-difference.png"), differenceImage(actual, expected));
+        }
+        CAPTURE(name);
+        CHECK(differing == 0.0);
+    }
+
+    // Draws enough frames for occlusion culling, which uses the last frame's depth, to settle.
+    void drawPictureFrames() {
+        // Editor helpers are not under test.
+        engine->editorGuides.showGrid = false;
+        engine->editorGuides.showAxes = false;
+        drawFrames(5);
+    }
+
     std::vector<int> takeAllTextureSlots() {
         std::vector<int> slots;
         while (const auto slot = engine->textureSlots.reserve(engine->completedTimelineValue())) slots.push_back(*slot);
         return slots;
     }
 
-    const std::string model = modelPath();
+    const std::string model = assetPath("AlphaBlendModeTest.glb");
     std::unique_ptr<VulkanEngine> engine;
     Camera camera;
     uint32_t expectedErrors{0};
@@ -143,6 +269,76 @@ TEST_CASE("render: every culling mode draws the whole model, with shadows and bl
     }
 }
 
+TEST_CASE("render: culling never changes the picture") {
+    TestRenderer renderer;
+    VulkanEngine& engine = *renderer.engine;
+    renderer.drawPictureFrames();
+    const Image empty = renderer.capture();
+    renderer.load(assetPath("OrientationTest.glb"));  // a box with arrows on its sides, all opaque
+
+    // Circle the box while looking past its center, so parts are fully or partly hidden, and fully or partly outside
+    // the view.
+    constexpr int kStops = 16;
+    int outsideView = 0;
+    int occluded = 0;
+    for (int stop = 0; stop < kStops; stop++) {
+        CAPTURE(stop);
+        const float angle = glm::two_pi<float>() * static_cast<float>(stop) / kStops;
+        renderer.camera.position = {9.f * std::sin(angle), 2.f, 9.f * std::cos(angle)};
+        renderer.camera.yaw = -angle + 0.4f;
+        const std::string name = "culling-" + std::to_string(stop);
+
+        engine.cullMode = CullMode::None;
+        renderer.drawPictureFrames();
+        const Image expected = renderer.capture();
+        const int allSurfaces = engine.stats.drawcallCount;
+        CHECK(expected != empty);
+
+        engine.cullMode = CullMode::Cpu;
+        renderer.drawPictureFrames();
+        renderer.checkSamePicture(expected, name + "-cpu");
+        const int insideView = engine.stats.drawcallCount;
+        outsideView += allSurfaces - insideView;
+
+        engine.cullMode = CullMode::Gpu;
+        renderer.drawPictureFrames();
+        renderer.checkSamePicture(expected, name + "-gpu");
+        const int hidden = static_cast<int>(engine.stats.occludedSurfaces);
+        CHECK(engine.stats.drawcallCount + hidden == insideView);
+        occluded += hidden;
+    }
+    CHECK(outsideView > 0);
+    CHECK(occluded > 0);
+}
+
+TEST_CASE("render: culling keeps blended surfaces") {
+    TestRenderer renderer;
+    renderer.load();
+    renderer.engine->cullMode = CullMode::None;
+    renderer.drawPictureFrames();
+    const Image expected = renderer.capture();
+
+    renderer.engine->cullMode = CullMode::Cpu;
+    renderer.drawPictureFrames();
+    renderer.checkSamePicture(expected, "blended-cpu");
+
+    // Mesa's lavapipe applies the count of the last vkCmdDrawIndexedIndirectCount to a later vkCmdDrawIndexedIndirect,
+    // so blended surfaces vanish when the late opaque pass draws nothing.
+    if (renderer.usesCpuDriver()) return;
+    renderer.engine->cullMode = CullMode::Gpu;
+    renderer.drawPictureFrames();
+    renderer.checkSamePicture(expected, "blended-gpu");
+}
+
+TEST_CASE("render: opaque, blended and cutout materials match the approved picture") {
+    TestRenderer renderer;
+    renderer.load();
+    renderer.engine->cullMode = CullMode::Cpu;    // see "culling keeps blended surfaces"
+    renderer.camera.position = {0.f, 1.f, 5.6f};  // the model fills the width
+    renderer.drawPictureFrames();
+    renderer.checkPicture("alpha-blend-modes");
+}
+
 TEST_CASE("render: closing during a load is clean") {
     TestRenderer renderer;
     REQUIRE(renderer.engine->assetStreamer.requestLoad(renderer.model));
@@ -171,6 +367,6 @@ TEST_CASE("render: a load waits for released texture slots that the GPU still us
 
     renderer.drawFrames(1);
     CHECK(renderer.engine->assetStreamer.isLoading(renderer.model));
-    renderer.finishLoading();
+    renderer.finishLoading(renderer.model);
     renderer.checkWholeModelIsDrawn();
 }

@@ -9,7 +9,7 @@ How to test this renderer, what exists today, and what to build next.
 | 1 | Unit tests for CPU code | No | Done |
 | 2 | Move lifetime rules out of Vulkan code and test them | No | Done |
 | 3 | Run the renderer in a hidden window, fail on validation errors | Yes, or a CPU driver | Done |
-| 4 | Compare rendered images with approved ones | Same as step 3 | Next |
+| 4 | Compare rendered images with approved ones | Same as step 3 | Started: one picture |
 
 Update this table when a step changes.
 
@@ -29,7 +29,7 @@ A third question, **does it look right?**, needs image comparison. Validation pa
 | Math, parsing, sorting, import, input handling | A unit test in `tests/` |
 | When something is freed or reused | Move the rule into a class without Vulkan calls, then a unit test |
 | Barriers, layouts, descriptors, loading, resize, shutdown | `tests/render_test.cpp` |
-| Shaders, or anything about how a frame looks | Step 4. Until then, look at it |
+| Shaders, or anything about how a frame looks | A picture in `tests/render_test.cpp`. See step 4 |
 
 ## Run the tests
 
@@ -124,12 +124,28 @@ Validation only sees code that runs. Not covered yet:
 
 ## Step 4: compare images
 
-1. Render two or three small scenes at a fixed size and camera, and save the result.
-2. Compare with an approved image in the repository. Allow a small difference per pixel, and a small number of pixels over it.
-3. On failure, upload the approved image, the new image and the difference.
-4. Update an approved image only by hand, in the pull request that changes the look.
+There are two kinds of check. Both compare the frame after tone mapping, without editor panels, grid or axes.
 
-Drivers and GPUs give slightly different pixels, so approve images from the one driver CI uses. Good first scenes: a lit box with a shadow, glTF alpha modes side by side, and a bright emitter with bloom.
+**The same frame drawn two ways.** Culling must never change the picture, so the test circles a model and compares no culling with CPU and GPU culling, pixel for pixel. This needs no saved picture and works on any GPU. Prefer this kind when there is a second way to get the same result.
+
+**A frame against an approved picture** in `tests/approved/`. At most 0.1% of pixels may differ by more than 5 of 255 in any channel. The approved pictures come from lavapipe in CI. Other drivers filter textures differently, so there a difference only prints a warning.
+
+| Picture | Catches |
+|---|---|
+| `alpha-blend-modes` | Opaque, blended and cutout materials, and texture loading |
+
+Next: a box on a floor in sunlight, spheres from smooth to rough, and a bright emitter with bloom.
+
+### Add or change an approved picture
+
+1. Run the test in CI. It fails and uploads the `render-test-pictures` artifact, with the new picture and, if there is an old one, the difference.
+2. **Check that the new picture is right,** against a reference if there is one. The test protects whatever you approve, mistakes included.
+3. Copy `<name>-actual.png` to `tests/approved/<name>.png`, in the pull request that changes the look.
+
+### Known limits
+
+- Lavapipe loses blended surfaces under GPU culling. It applies the count from the last `vkCmdDrawIndexedIndirectCount` to a later `vkCmdDrawIndexedIndirect` (seen in Mesa 26.2.6). So the blended culling check skips GPU culling there, and the approved picture uses CPU culling.
+- The occlusion check catches large mistakes. Hiding slightly too much can go unseen, because the extra parts are often invisible anyway.
 
 ## Decisions
 

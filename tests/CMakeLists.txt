@@ -4,6 +4,9 @@ add_executable(unit_tests EXCLUDE_FROM_ALL
     test_support.h
     camera_test.cpp
     dds_test.cpp
+    image.cpp
+    image.h
+    image_test.cpp
     model_import_test.cpp
     retire_queue_test.cpp
     scene_picking_test.cpp
@@ -18,10 +21,16 @@ add_test(NAME unit_tests COMMAND unit_tests)
 # Runs the renderer, so it needs a Vulkan driver. Not in ctest: machines without one still run the tests above.
 add_executable(render_tests EXCLUDE_FROM_ALL
     main.cpp
+    image.cpp
+    image.h
     render_test.cpp
 )
 target_compile_features(render_tests PRIVATE cxx_std_20)
-target_compile_definitions(render_tests PRIVATE TEST_ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/assets")
+target_compile_definitions(render_tests PRIVATE
+    TEST_ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/assets"
+    APPROVED_IMAGES="${CMAKE_CURRENT_SOURCE_DIR}/approved"
+    RENDER_OUTPUT="${CMAKE_CURRENT_BINARY_DIR}/render-output"
+)
 target_link_libraries(render_tests PRIVATE renderer doctest)
 # The renderer reads shaders and fonts from its executable's folder, so this goes next to demo.
 add_dependencies(render_tests RuntimeResources)
