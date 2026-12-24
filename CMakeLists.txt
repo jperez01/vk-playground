@@ -109,7 +109,7 @@ file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/generated/runtime_shader_files.h"
     CONTENT "#pragma once\ninline constexpr const char* runtimeShaderFiles[] = {\n@SHADER_RESOURCE_ENTRIES@};\n"
     @ONLY
 )
-target_include_directories(demo PRIVATE "${PROJECT_BINARY_DIR}/generated")
+target_include_directories(renderer PRIVATE "${PROJECT_BINARY_DIR}/generated")
 
 add_custom_target(
     Shaders 

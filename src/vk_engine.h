@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <map>
 #include <utility>
 #include <string>
@@ -147,9 +148,19 @@ struct MeshPipelines {
     void clearResources(VkDevice device);
 };
 
+struct EngineOptions {
+#ifdef NDEBUG
+    bool validation{false};
+#else
+    bool validation{true};
+#endif
+    bool showWindow{true};
+};
+
 class VulkanEngine {
 public:
     int frameNumber{0};
+    std::atomic<uint32_t> validationErrors{0};  // reported so far, through cleanup()
 
     VkExtent2D windowExtent{1280, 720};
 
@@ -247,7 +258,7 @@ public:
     GpuProfiler gpuProfiler;
 
     // initializes everything in the engine
-    void init();
+    void init(const EngineOptions& options = {});
 
     // run rendering code
     void run(Camera& camera);
@@ -340,7 +351,7 @@ private:
     void recordUiPass(VkCommandBuffer cmd, uint32_t swapchainImageIndex);
     void submitAndPresent(VkCommandBuffer cmd, uint32_t swapchainImageIndex);
 
-    void initVulkan();
+    void initVulkan(bool validation);
 
     void initSwapchain();
 

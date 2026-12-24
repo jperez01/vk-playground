@@ -24,6 +24,7 @@ Windows C++20 / Vulkan 1.3 renderer using SDL2, Dear ImGui, Slang shaders, and C
 
 - `tests/` holds CPU-only doctest cases, linked against the `scene_cpu` library. Build `unit_tests` and run `ctest --test-dir cmake-build-debug --output-on-failure`. This is not a runtime renderer check, so it needs no opt-in.
 - When you change code that `tests/` covers, run them. Follow `docs/TESTING_PLAN.md` for what to test where.
+- `render_tests` (built into `bin/`, not part of `ctest`) runs the renderer in a hidden window with validation on. Locally it is a runtime check, so the opt-in rule applies. CI runs it on every pull request.
 
 ## Tools and boundaries
 

@@ -18,9 +18,8 @@ target_compile_features(scene_cpu PUBLIC cxx_std_20)
 target_include_directories(scene_cpu PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(scene_cpu PUBLIC vkguide_shared rendering_math PRIVATE assimp::assimp)
 
-# Add source to this project's executable.
-add_executable (demo
-  main.cpp
+# The engine and editor UI. demo and render_tests share it.
+add_library(renderer STATIC
   vk_engine.cpp
   vk_engine.h
   gpu_profiler.cpp
@@ -49,8 +48,6 @@ add_executable (demo
   asset_streamer.h
   scene.h
   scene.cpp
-        app/application.cpp
-        app/application.h
         app/ui.cpp
         app/ui.h
         app/transform_gizmo.cpp
@@ -59,12 +56,21 @@ add_executable (demo
         app/orientation_widget.h
 )
 
+target_compile_features(renderer PUBLIC cxx_std_20)
+target_include_directories(renderer PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(renderer PUBLIC scene_cpu vkguide_shared rendering_math vkbootstrap imgui imguizmo imviewguizmo nfd::nfd Taskflow::Taskflow)
+
+# Add source to this project's executable.
+add_executable (demo
+  main.cpp
+  app/application.cpp
+  app/application.h
+)
+
 set_property(TARGET demo PROPERTY CXX_STANDARD 20)
 set_property(TARGET demo PROPERTY VS_DEBUGGER_WORKING_DIRECTORY $<TARGET_FILE_DIR:demo>)
 
-target_include_directories(demo PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-
-target_link_libraries(demo scene_cpu vkguide_shared rendering_math vkbootstrap imgui imguizmo imviewguizmo nfd::nfd Taskflow::Taskflow)
+target_link_libraries(demo renderer)
 add_dependencies(demo RuntimeResources)
 
 add_custom_command(TARGET demo POST_BUILD
