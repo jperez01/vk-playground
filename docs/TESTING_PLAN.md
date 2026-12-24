@@ -56,6 +56,8 @@ bin/render_tests.exe
 
 CI runs all three programs in the Windows build job, which must pass before a merge. There, `scripts/run-tests-in-parallel.ps1` runs each render test in its own process, one per CPU core at a time, and prints the output of failed tests only.
 
+The clang-tidy job also builds the demo in Debug and runs the CPU tests with AddressSanitizer, which stops on reads and writes outside allocated memory and on use after free. To do the same locally, configure a separate Debug build with `-DENABLE_ASAN=ON`.
+
 ## Add a test
 
 1. Put it in the `tests/<area>_test.cpp` file for that area. List new files in `tests/CMakeLists.txt`.

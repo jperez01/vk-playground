@@ -19,8 +19,8 @@ $entries = @(Get-Content -LiteralPath $database -Raw | ConvertFrom-Json |
     Where-Object { $_.file.Replace('\', '/') -match $projectSource })
 if ($entries.Count -eq 0) { throw "No project sources in $database" }
 
-# clang cannot read MSVC precompiled headers, so drop the flags that use them.
-foreach ($entry in $entries) { $entry.command = $entry.command -replace '\s"?[/-](Yu|Yc|Fp|FI)[^"\s]*"?', '' }
+# clang cannot read MSVC precompiled headers or combine AddressSanitizer with the debug runtime, so drop those flags.
+foreach ($entry in $entries) { $entry.command = $entry.command -replace '\s"?[/-](Yu|Yc|Fp|FI|fsanitize=)[^"\s]*"?', '' }
 
 $work = Join-Path ([IO.Path]::GetTempPath()) ('clang-tidy-' + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $work

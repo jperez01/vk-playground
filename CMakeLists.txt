@@ -15,6 +15,15 @@ endif()
 
 find_package(Vulkan REQUIRED)
 
+option(ENABLE_ASAN "Stop the program on memory errors (AddressSanitizer)" OFF)
+if(ENABLE_ASAN)
+    # MSVC cannot combine AddressSanitizer with /RTC1.
+    string(REPLACE "/RTC1" "" CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG}")
+    string(REPLACE "/RTC1" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+    add_compile_options(/fsanitize=address)
+    add_link_options(/INCREMENTAL:NO)
+endif()
+
 add_subdirectory(third_party)
 
 set (CMAKE_RUNTIME_OUTPUT_DIRECTORY "${PROJECT_SOURCE_DIR}/bin")
