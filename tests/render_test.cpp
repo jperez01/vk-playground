@@ -22,6 +22,7 @@
 #include <vk_resources.h>
 
 #include "image.h"
+#include "test_support.h"
 
 namespace {
 
@@ -353,6 +354,31 @@ TEST_CASE("render: opaque, blended and cutout materials match the approved pictu
     renderer.camera.position = {0.f, 1.f, 5.6f};  // the model fills the width
     renderer.drawPictureFrames();
     renderer.checkPicture("alpha-blend-modes");
+}
+
+TEST_CASE("render: materials without PBR textures get exact diffuse light") {
+    // A 4x4 square that faces the camera. OBJ materials without textures are plain white.
+    const TempDir files;
+    files.write("square.mtl", "newmtl plain\nKd 1 1 1\n");
+    const std::string square = files.write("square.obj",
+                                           "mtllib square.mtl\n"
+                                           "v -2 -1 0\nv 2 -1 0\nv 2 3 0\nv -2 3 0\n"
+                                           "vn 0 0 1\n"
+                                           "usemtl plain\n"
+                                           "f 1//1 2//1 3//1 4//1\n");
+    TestRenderer renderer;
+    VulkanEngine& engine = *renderer.engine;
+    renderer.load(square);
+    engine.shadows.enabled = false;
+    engine.post.bloom.enabled = false;
+    engine.post.tonemapOperator = TONEMAP_REINHARD;
+    engine.sceneData.sunlightColor = {1.f, 0.5f, 0.25f, 0.f};
+    engine.sceneData.sunlightDirection = {0.f, -0.6f, -0.8f, 0.f};
+    renderer.drawPictureFrames();
+
+    // The sun is 0.8 as strong at this angle: light (0.8, 0.4, 0.2), then x / (x + 1), then sRGB. Ambient or specular
+    // light would make it brighter.
+    CHECK(shareOfColor(renderer.capture(), {178, 146, 113}) > 0.05);
 }
 
 TEST_CASE("render: view modes show exact material values") {
