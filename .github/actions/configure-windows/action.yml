@@ -1,0 +1,37 @@
+name: Configure Windows build
+description: Provision the pinned toolchain and configure an optimized x64 build in out/ci-build.
+runs:
+  using: composite
+  steps:
+    - name: Prepare pinned Windows toolchain
+      id: tools
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Path out/ci-logs -Force | Out-Null
+        Start-Transcript -Path out/ci-logs/toolchain.log
+        try { ./scripts/ci/prepare-windows.ps1 -ToolsDirectory (Join-Path $env:RUNNER_TEMP 'vk-demo-tools') }
+        finally { Stop-Transcript }
+
+    - name: Prepare vcpkg binary cache
+      shell: pwsh
+      run: |
+        $cache = Join-Path $env:RUNNER_TEMP 'vk-demo-vcpkg-binaries'
+        New-Item -ItemType Directory -Path $cache -Force | Out-Null
+        "VCPKG_DEFAULT_BINARY_CACHE=$cache" >> $env:GITHUB_ENV
+
+    - name: Cache compiled vcpkg dependencies
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/vk-demo-vcpkg-binaries
+        key: vcpkg-${{ runner.os }}-x64-msvc-${{ steps.tools.outputs.msvc-version }}-sdk-${{ steps.tools.outputs.sdk-version }}-cmake-${{ steps.tools.outputs.cmake-version }}-${{ steps.tools.outputs.vcpkg-ref }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-ports/**', 'scripts/ci/windows-toolchain.json') }}
+
+    - name: Configure optimized x64 build
+      shell: cmd
+      run: |
+        call "%CI_VCVARSALL%" x64 > out\ci-logs\vcvars.log 2>&1
+        if errorlevel 1 (type out\ci-logs\vcvars.log & exit /b 1)
+        "%CI_CMAKE%" -S . -B out/ci-build -G Ninja "-DCMAKE_MAKE_PROGRAM=%CI_NINJA%" -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_TOOLCHAIN_FILE=%CI_VCPKG_ROOT%/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows > out\ci-logs\configure.log 2>&1
+        set CONFIGURE_EXIT=%errorlevel%
+        type out\ci-logs\configure.log
+        if not exist out\ci-build\CMakeCache.txt exit /b 1
+        exit /b %CONFIGURE_EXIT%
