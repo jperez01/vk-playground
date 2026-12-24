@@ -1523,26 +1523,17 @@ int VulkanEngine::addGlobalTexture(VkImageView view, VkSampler sampler) {
 }
 
 int VulkanEngine::reserveGlobalTexture(VkImageView placeholder, VkSampler sampler) {
-    int index = -1;
-    if (!freeTextureSlots.empty()) {
-        uint64_t completedValue = 0;
-        VK_CHECK(vkGetSemaphoreCounterValue(device, timelineSemaphore, &completedValue));
-        if (freeTextureSlots.front().retireValue <= completedValue) {
-            index = freeTextureSlots.front().slot;
-            freeTextureSlots.pop_front();
-        }
-    }
-    if (index < 0) {
-        if (globalTextureCount >= MAX_GLOBAL_TEXTURES) {
-            fmt::println("Global texture array is full ({} slots)", MAX_GLOBAL_TEXTURES);
-            abort();
-        }
-        index = globalTextureCount++;
+    uint64_t completedValue = 0;
+    VK_CHECK(vkGetSemaphoreCounterValue(device, timelineSemaphore, &completedValue));
+    const std::optional<int> slot = textureSlots.reserve(completedValue);
+    if (!slot) {
+        fmt::println("Global texture array is full ({} slots)", MAX_GLOBAL_TEXTURES);
+        abort();
     }
     for (int i = 0; i < FRAME_OVERLAP; i++) {
-        writeGlobalTexture(frames[i].globalDescriptor, index, placeholder, sampler);
+        writeGlobalTexture(frames[i].globalDescriptor, *slot, placeholder, sampler);
     }
-    return index;
+    return *slot;
 }
 
 void VulkanEngine::retargetGlobalTexture(int slot, VkImageView view, VkSampler sampler) {
@@ -1568,5 +1559,5 @@ void VulkanEngine::releaseGlobalTexture(int slot) {
         std::erase_if(pending, [slot](const PendingTextureWrite& write) { return write.slot == slot; });
     }
     // Leave the descriptor untouched: submitted draws may still sample it.
-    freeTextureSlots.push_back({timelineValue + 1, slot});
+    textureSlots.release(slot, timelineValue + 1);
 }

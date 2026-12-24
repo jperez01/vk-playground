@@ -28,6 +28,8 @@ add_library (vkguide_shared STATIC
   vk_resources.cpp
   vk_deletion_queue.h
   vk_deletion_queue.cpp
+  retire_queue.h
+  texture_slot_pool.h
 )
 
 set_property(TARGET vkguide_shared PROPERTY CXX_STANDARD 20)
