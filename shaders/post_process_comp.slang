@@ -71,7 +71,8 @@ void main(uint3 threadId : SV_DispatchThreadID)
     // 1. Tone mapping
     if (tonemap.tonemapOperator == TONEMAP_ACES) color = tonemapACES(color);
     else if (tonemap.tonemapOperator == TONEMAP_KHRONOS_NEUTRAL) color = tonemapKhronosNeutral(color);
-    else color = saturate(color / (color + 1.0f));
+    else if (tonemap.tonemapOperator == TONEMAP_REINHARD) color = saturate(color / (color + 1.0f));
+    else color = saturate(color);
 
     // 2. sRGB encoding (the swapchain is UNORM)
     color = linearToSrgb(color);

@@ -56,10 +56,20 @@
 #define CLUSTER_WORKGROUP_SIZE        64
 #define MAX_LIGHTS_PER_CLUSTER        64
 #define GLOBAL_BINDING_CLUSTERS       4
-#define CLUSTER_VIEW_OFF              0
-#define CLUSTER_VIEW_TILES            1
-#define CLUSTER_VIEW_SLICES           2
-#define CLUSTER_VIEW_LIGHT_COUNT      3
+// GPUSceneData::viewMode
+#define VIEW_MODE_LIT                 0
+#define VIEW_MODE_BASE_COLOR          1
+#define VIEW_MODE_NORMAL              2
+#define VIEW_MODE_ROUGHNESS           3
+#define VIEW_MODE_METALNESS           4
+#define VIEW_MODE_OCCLUSION           5
+#define VIEW_MODE_EMISSIVE            6
+#define VIEW_MODE_VERTEX_NORMAL       7
+#define VIEW_MODE_UV                  8
+#define VIEW_MODE_DEPTH               9
+#define VIEW_MODE_CLUSTER_TILES       10
+#define VIEW_MODE_CLUSTER_SLICES      11
+#define VIEW_MODE_CLUSTER_LIGHTS      12
 #define LIGHT_TYPE_DIRECTIONAL        0
 #define LIGHT_TYPE_POINT              1
 #define LIGHT_TYPE_SPOT               2
@@ -116,6 +126,7 @@ struct GPUCullStats {
 #define TONEMAP_ACES                  0
 #define TONEMAP_KHRONOS_NEUTRAL       1
 #define TONEMAP_REINHARD              2
+#define TONEMAP_NONE                  3 // clamp only
 
 // Tonemap pass push constants: bloom is added to the HDR color, which is then multiplied by `exposure`.
 struct GPUTonemapPushConstants {
@@ -222,7 +233,7 @@ struct GPUSceneData {
     GPU_FLOAT4 frustumPlanes[6]; // xyz: inward normal, w: offset; extractFrustumPlanes order
     GPU_UINT lightCount;
     GPU_INT shadowLightIndex; // index in the light array of the light the shadow maps belong to; -1: the editor sun
-    GPU_INT clusterDebugView; // CLUSTER_VIEW_*
+    GPU_INT viewMode; // VIEW_MODE_*
     GPU_INT clusterShading GPU_HOST_DEFAULT(1); // 0: shade with every light
     // Cascaded sun shadow maps; see learning::computeShadowCascades.
     GPU_FLOAT4X4 cascadeViewProj[SHADOW_CASCADE_COUNT]; // world -> clip; reverse depth (closer to the light = larger)

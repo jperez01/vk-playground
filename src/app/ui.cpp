@@ -362,12 +362,37 @@ void drawStats(VulkanEngine& engine) {
     ImGui::End();
 }
 
+void drawViewModeMenu(VulkanEngine& engine) {
+    if (!ImGui::BeginMenu("View mode")) return;
+    const auto item = [&](const char* name, int mode) {
+        if (ImGui::MenuItem(name, nullptr, engine.sceneData.viewMode == mode)) engine.sceneData.viewMode = mode;
+    };
+    item("Lit", VIEW_MODE_LIT);
+    ImGui::SeparatorText("Material");
+    item("Base color", VIEW_MODE_BASE_COLOR);
+    item("Normal", VIEW_MODE_NORMAL);
+    item("Roughness", VIEW_MODE_ROUGHNESS);
+    item("Metalness", VIEW_MODE_METALNESS);
+    item("Occlusion", VIEW_MODE_OCCLUSION);
+    item("Emissive", VIEW_MODE_EMISSIVE);
+    ImGui::SeparatorText("Geometry");
+    item("Vertex normal", VIEW_MODE_VERTEX_NORMAL);
+    item("UV", VIEW_MODE_UV);
+    item("Depth", VIEW_MODE_DEPTH);
+    ImGui::SeparatorText("Light clusters");
+    item("Tiles (x, y)", VIEW_MODE_CLUSTER_TILES);
+    item("Depth slices (z)", VIEW_MODE_CLUSTER_SLICES);
+    item("Lights per cluster", VIEW_MODE_CLUSTER_LIGHTS);
+    ImGui::EndMenu();
+}
+
 void drawPostProcessing(VulkanEngine& engine) {
     if (!state.postProcessingOpen) return;
     // Existing layouts already have a dock for Files but no saved position for this panel.
     if (const ImGuiWindow* files = ImGui::FindWindowByName("Files / Inspector"); files && files->DockId)
         ImGui::SetNextWindowDockID(files->DockId, ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Post-processing", &state.postProcessingOpen, ImGuiWindowFlags_NoFocusOnAppearing)) {
+        if (engine.sceneData.viewMode != VIEW_MODE_LIT) ImGui::TextDisabled("Only applied in the Lit view mode.");
         ImGui::SeparatorText("Tone mapping");
         ImGui::DragFloat("Exposure", &engine.post.exposure, 0.01f, 0.01f, 32.f, "%.2f", ImGuiSliderFlags_Logarithmic);
         int tonemapOperator = static_cast<int>(engine.post.tonemapOperator);
@@ -396,8 +421,6 @@ void drawLights(VulkanEngine& engine) {
         ImGui::SliderFloat("Depth bias (texels)", &engine.shadows.depthBiasTexels, 0.f, 8.f);
         ImGui::SeparatorText("Lights");
         ImGui::CheckboxFlags("Cluster shading", &engine.sceneData.clusterShading, 1);
-        ImGui::Combo("Cluster view", &engine.sceneData.clusterDebugView,
-                     "Off\0Tiles (x, y)\0Depth slices (z)\0Lights per cluster\0");
         ImGui::DragFloat("Directional scale", &engine.lighting.directionalScale, 0.0001f, 0.f, 100.f, "%.5f",
                          ImGuiSliderFlags_Logarithmic);
         ImGui::DragFloat("Point/spot scale", &engine.lighting.punctualScale, 0.00001f, 0.f, 100.f, "%.6f",
@@ -609,6 +632,7 @@ void Editor::handleUi(VulkanEngine* engine, Camera& camera) {
             ImGui::Separator();
             ImGui::MenuItem("Grid", nullptr, &engine->editorGuides.showGrid);
             ImGui::MenuItem("Axes", nullptr, &engine->editorGuides.showAxes);
+            drawViewModeMenu(*engine);
             ImGui::SeparatorText("Culling");
             if (ImGui::MenuItem("None", nullptr, engine->cullMode == CullMode::None)) engine->cullMode = CullMode::None;
             if (ImGui::IsItemHovered())

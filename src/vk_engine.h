@@ -346,6 +346,8 @@ private:
     // recordLateGeometryPass culls again and draws the rest, then hands the draw image to compute.
     void recordGeometryPass(VkCommandBuffer cmd);
     void recordLateGeometryPass(VkCommandBuffer cmd);
+    // `post`, or settings that leave the colors unchanged when a view mode shows exact values.
+    PostSettings activePostSettings() const;
     void recordTonemapPass(VkCommandBuffer cmd);
     void recordBlitPass(VkCommandBuffer cmd, uint32_t swapchainImageIndex);
     void recordUiPass(VkCommandBuffer cmd, uint32_t swapchainImageIndex);

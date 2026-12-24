@@ -9,7 +9,7 @@ How to test this renderer, what exists today, and what to build next.
 | 1 | Unit tests for CPU code | No | Done |
 | 2 | Move lifetime rules out of Vulkan code and test them | No | Done |
 | 3 | Run the renderer in a hidden window, fail on validation errors | Yes, or a CPU driver | Done |
-| 4 | Compare rendered images with approved ones | Same as step 3 | Started: one picture |
+| 4 | Compare rendered images with approved ones | Same as step 3 | Started: three pictures |
 
 Update this table when a step changes.
 
@@ -124,15 +124,18 @@ Validation only sees code that runs. Not covered yet:
 
 ## Step 4: compare images
 
-There are two kinds of check. Both compare the frame after tone mapping, without editor panels, grid or axes.
+There are three kinds of check. All use the frame after tone mapping, without editor panels, grid or axes.
 
 **The same frame drawn two ways.** Culling must never change the picture, so the test circles a model and compares no culling with CPU and GPU culling, pixel for pixel. This needs no saved picture and works on any GPU. Prefer this kind when there is a second way to get the same result.
+
+**Exact colors.** In a view mode, a model with known material values must give known colors: roughness 0.5 is 128. This also needs no saved picture. Use it to test a new view mode.
 
 **A frame against an approved picture** in `tests/approved/`. At most 0.1% of pixels may differ by more than 5 of 255 in any channel. The approved pictures come from lavapipe in CI. Other drivers filter textures differently, so there a difference only prints a warning.
 
 | Picture | Catches |
 |---|---|
 | `alpha-blend-modes` | Opaque, blended and cutout materials, and texture loading |
+| `view-base-color`, `view-normal` | View modes with textures, a normal map, and blended and cutout materials |
 
 Next: a box on a floor in sunlight, spheres from smooth to rough, and a bright emitter with bloom.
 
