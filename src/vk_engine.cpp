@@ -822,6 +822,12 @@ void VulkanEngine::recordClusterCullPass(VkCommandBuffer cmd) {
     gpuProfiler.end(cmd, slot, GpuPass::ClusterCull);
 }
 
+SurfaceBinder VulkanEngine::surfaceBinder(VkCommandBuffer cmd) {
+    return {.cmd = cmd,
+            .globalDescriptor = getCurrentFrame().globalDescriptor,
+            .overridePipeline = sceneData.viewMode == VIEW_MODE_WIREFRAME ? meshPipelines.wireframe : VK_NULL_HANDLE};
+}
+
 // CPU path: one direct indexed draw per visible surface. firstInstance is the object id.
 void VulkanEngine::drawGeometry(VkCommandBuffer cmd) {
     const glm::vec3 cameraPos = glm::vec3(glm::inverse(sceneData.view)[3]);
@@ -847,7 +853,7 @@ void VulkanEngine::drawGeometry(VkCommandBuffer cmd) {
     };
 
     const VkDescriptorSet globalDescriptor = getCurrentFrame().globalDescriptor;
-    SurfaceBinder binder{cmd, globalDescriptor};
+    SurfaceBinder binder = surfaceBinder(cmd);
     recordOpaqueDraws(cmd, binder, drawExtent, [&](SurfaceBinder& binder) {
         for (uint32_t objectId : opaqueIds) draw(binder, objectId);
     });
@@ -864,7 +870,7 @@ void VulkanEngine::drawGeometry(VkCommandBuffer cmd) {
 void VulkanEngine::drawGeometryGpuCulled(VkCommandBuffer cmd) {
     const uint32_t slot = getCurrentFrameSlot();
     uint32_t apiDrawCalls = 0;
-    SurfaceBinder binder{cmd, getCurrentFrame().globalDescriptor};
+    SurfaceBinder binder = surfaceBinder(cmd);
     recordOpaqueDraws(cmd, binder, drawExtent, [&](SurfaceBinder& binder) {
         apiDrawCalls += gpuCuller.drawOpaque(cmd, slot, gpuScene, binder, false);
     });
@@ -876,7 +882,7 @@ void VulkanEngine::drawLateGeometryGpuCulled(VkCommandBuffer cmd) {
     const uint32_t slot = getCurrentFrameSlot();
     uint32_t apiDrawCalls = 0;
     const VkDescriptorSet globalDescriptor = getCurrentFrame().globalDescriptor;
-    SurfaceBinder binder{cmd, globalDescriptor};
+    SurfaceBinder binder = surfaceBinder(cmd);
     recordOpaqueDraws(cmd, binder, drawExtent, [&](SurfaceBinder& binder) {
         apiDrawCalls += gpuCuller.drawOpaque(cmd, slot, gpuScene, binder, true);
     });
@@ -1018,6 +1024,9 @@ void VulkanEngine::initVulkan(bool validation) {
     bool anisotropySupported = physicalDevice.enable_features_if_present(features);
     maxSamplerAnisotropy =
         anisotropySupported ? std::min(16.f, physicalDevice.properties.limits.maxSamplerAnisotropy) : 0.f;
+    VkPhysicalDeviceFeatures lineFeatures{};
+    lineFeatures.fillModeNonSolid = VK_TRUE;
+    wireframeSupported = physicalDevice.enable_features_if_present(lineFeatures);
 
     // create the final vulkan device
 
@@ -1445,6 +1454,12 @@ void MeshPipelines::buildPipelines(VulkanEngine* engine) {
     // finally build the pipeline
     const VkPipeline opaquePipeline = pipelineBuilder.buildPipeline(engine->device);
 
+    if (engine->wireframeSupported) {
+        pipelineBuilder.setPolygonMode(VK_POLYGON_MODE_LINE);
+        wireframe = pipelineBuilder.buildPipeline(engine->device);
+        pipelineBuilder.setPolygonMode(VK_POLYGON_MODE_FILL);
+    }
+
     pipelineBuilder.enableBlendingAlphaBlend();
     const VkPipeline blendedPipeline = pipelineBuilder.buildPipeline(engine->device);
 
@@ -1497,6 +1512,7 @@ void MeshPipelines::clearResources(VkDevice device) {
     // The two-sided variants and the layout are shared; destroy each handle once. Null handles are ignored.
     vkDestroyPipeline(device, opaque.pipeline, nullptr);
     vkDestroyPipeline(device, blended.pipeline, nullptr);
+    vkDestroyPipeline(device, wireframe, nullptr);
     vkDestroyPipelineLayout(device, opaque.layout, nullptr);
     *this = {};
 }

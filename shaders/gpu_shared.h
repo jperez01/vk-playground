@@ -67,9 +67,10 @@
 #define VIEW_MODE_VERTEX_NORMAL       7
 #define VIEW_MODE_UV                  8
 #define VIEW_MODE_DEPTH               9
-#define VIEW_MODE_CLUSTER_TILES       10
-#define VIEW_MODE_CLUSTER_SLICES      11
-#define VIEW_MODE_CLUSTER_LIGHTS      12
+#define VIEW_MODE_WIREFRAME           10
+#define VIEW_MODE_CLUSTER_TILES       11
+#define VIEW_MODE_CLUSTER_SLICES      12
+#define VIEW_MODE_CLUSTER_LIGHTS      13
 #define LIGHT_TYPE_DIRECTIONAL        0
 #define LIGHT_TYPE_POINT              1
 #define LIGHT_TYPE_SPOT               2

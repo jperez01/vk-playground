@@ -395,6 +395,37 @@ TEST_CASE("render: the depth view darkens with distance") {
     CHECK(distant < closeUp);
 }
 
+TEST_CASE("render: wireframe draws only lines, the same in every culling mode") {
+    TestRenderer renderer;
+    VulkanEngine& engine = *renderer.engine;
+    if (!engine.wireframeSupported) {
+        MESSAGE("Skipped: this GPU cannot draw triangles as lines");
+        return;
+    }
+    engine.sceneData.viewMode = VIEW_MODE_WIREFRAME;
+    renderer.drawPictureFrames();
+    const Image empty = renderer.capture();
+    renderer.load(assetPath("OrientationTest.glb"));
+
+    engine.cullMode = CullMode::None;
+    engine.sceneData.viewMode = VIEW_MODE_BASE_COLOR;
+    renderer.drawPictureFrames();
+    const double solidShare = differingPixels(renderer.capture(), empty, kTolerance);
+    engine.sceneData.viewMode = VIEW_MODE_WIREFRAME;
+    renderer.drawPictureFrames();
+    const Image lines = renderer.capture();
+    const double lineShare = differingPixels(lines, empty, kTolerance);
+    CHECK(lineShare > 0.001);
+    CHECK(lineShare < solidShare / 2.0);
+    CHECK(shareOfColor(lines, {217, 217, 217}) == doctest::Approx(lineShare));
+
+    for (const CullMode mode : {CullMode::Cpu, CullMode::Gpu}) {
+        engine.cullMode = mode;
+        renderer.drawPictureFrames();
+        renderer.checkSamePicture(lines, "wireframe-cull-" + std::to_string(static_cast<int>(mode)));
+    }
+}
+
 TEST_CASE("render: post-processing changes only the lit view") {
     TestRenderer renderer;
     renderer.load(assetPath("OrientationTest.glb"));
@@ -437,6 +468,10 @@ TEST_CASE("render: the base color view matches the approved picture") {
 
 TEST_CASE("render: the normal view matches the approved picture") {
     checkViewModePicture(VIEW_MODE_NORMAL, "view-normal");
+}
+
+TEST_CASE("render: the wireframe view matches the approved picture") {
+    checkViewModePicture(VIEW_MODE_WIREFRAME, "view-wireframe");
 }
 
 TEST_CASE("render: closing during a load is clean") {
