@@ -225,6 +225,13 @@ cmake --build cmake-build-debug --target unit_tests rendering_exercises
 ctest --test-dir cmake-build-debug --output-on-failure
 ```
 
+`render_tests` runs the renderer in a hidden window and fails on any Vulkan validation error. It needs a Vulkan 1.3 driver and the validation layers from the Vulkan SDK. CI runs it on a CPU driver.
+
+```sh
+cmake --build cmake-build-debug --target render_tests
+bin/render_tests.exe
+```
+
 [The testing plan](docs/TESTING_PLAN.md) explains what to test where, and what comes next.
 
 ## Code checks
@@ -255,7 +262,7 @@ clang-format -i (git ls-files 'src/*.cpp' 'src/*.h' 'shared/*.cpp' 'shared/*.h' 
 | `shared/` | Reusable Vulkan helpers: initializers, image transitions and blits, pipeline and descriptor builders, the camera, and the core types |
 | `shaders/` | Slang shaders. A file ending in `_comp` is a compute shader. Other files define `vertexMain` and/or `fragmentMain`. |
 | `docs/` | Design notes and improvement plans |
-| `tests/` | Unit tests that need no GPU |
+| `tests/` | Unit tests that need no GPU, and render tests that check Vulkan validation |
 | `exercises/` | On-demand C++ learning exercises, independent of the renderer |
 
 ## License

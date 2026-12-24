@@ -8,6 +8,7 @@
 #include "rendering_math.h"
 #include "runtime_shader_files.h"
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <stdexcept>
 
@@ -31,12 +32,6 @@
 #include "app/ui.h"
 #include <vk_resources.h>
 
-#ifdef NDEBUG
-constexpr bool bUseValidationLayers = false;
-#else
-constexpr bool bUseValidationLayers = true;
-#endif
-
 namespace {
 constexpr const char* editorFontFile = "fonts/NotoSans-Regular.ttf";
 constexpr float editorFontSize = 18.0f;
@@ -47,7 +42,20 @@ constexpr float cameraNearPlane = 0.1f;
 constexpr float cameraFarPlane = 10000.f;
 }  // namespace
 
-void VulkanEngine::init() {
+static VKAPI_ATTR VkBool32 VKAPI_CALL onDebugMessage(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
+                                                     VkDebugUtilsMessageTypeFlagsEXT type,
+                                                     const VkDebugUtilsMessengerCallbackDataEXT* data,
+                                                     void* validationErrors) {
+    if (severity == VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT &&
+        (type & VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT)) {
+        ++*static_cast<std::atomic<uint32_t>*>(validationErrors);
+    }
+    std::printf("[%s: %s]\n%s\n", vkb::to_string_message_severity(severity), vkb::to_string_message_type(type),
+                data->pMessage);
+    return VK_FALSE;
+}
+
+void VulkanEngine::init(const EngineOptions& options) {
     const auto fontPath = vkutil::runtimePath(editorFontFile);
     if (!std::filesystem::is_regular_file(fontPath)) {
         throw std::runtime_error("Missing editor font: " + fontPath.string());
@@ -65,7 +73,8 @@ void VulkanEngine::init() {
     SDL_Init(SDL_INIT_VIDEO);
 
     SDL_WindowFlags window_flags =
-        (SDL_WindowFlags)(SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+        (SDL_WindowFlags)(SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI |
+                          (options.showWindow ? SDL_WINDOW_SHOWN : SDL_WINDOW_HIDDEN));
 
     // Open at ~80% of the primary display's usable area (excludes taskbar) instead of a fixed 720p.
     SDL_Rect usableBounds;
@@ -78,7 +87,7 @@ void VulkanEngine::init() {
                               windowExtent.height, window_flags);
     SDL_SetWindowMinimumSize(window, 640, 480);
 
-    initVulkan();
+    initVulkan(options.validation);
 
     initSwapchain();
 
@@ -913,13 +922,14 @@ void VulkanEngine::updateScene(const glm::mat4& viewMatrix) {
 
 FrameData& VulkanEngine::getCurrentFrame() { return frames[frameNumber % FRAME_OVERLAP]; }
 
-void VulkanEngine::initVulkan() {
+void VulkanEngine::initVulkan(bool validation) {
     vkb::InstanceBuilder builder;
 
     // make the vulkan instance, with basic debug features
     auto inst_ret = builder.set_app_name("Example Vulkan Application")
-                        .request_validation_layers(bUseValidationLayers)
-                        .use_default_debug_messenger()
+                        .request_validation_layers(validation)
+                        .set_debug_callback(onDebugMessage)
+                        .set_debug_callback_user_data_pointer(&validationErrors)
                         .require_api_version(1, 3, 0)
                         .enable_extension(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME)
                         .enable_extension(VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
@@ -927,13 +937,19 @@ void VulkanEngine::initVulkan() {
     // Enable enhanced validation features when validation layers are active
     // Best practices validation warns about non-optimal Vulkan usage patterns
     // Synchronization validation catches synchronization errors and over-broad barriers
-    if (bUseValidationLayers) {
+    if (validation) {
         inst_ret.add_validation_feature_enable(VK_VALIDATION_FEATURE_ENABLE_BEST_PRACTICES_EXT)
             .add_validation_feature_enable(VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT);
         // VK_VALIDATION_FEATURE_ENABLE_GPU_ASSISTED_EXT is optional but expensive
+        // Also catch missing barriers after shader writes. vk-bootstrap cannot pass layer settings, but the layer reads
+        // this.
+        SDL_setenv("VK_KHRONOS_VALIDATION_SYNCVAL_SHADER_ACCESSES_HEURISTIC", "1", 0);
     }
 
     auto instance_result = inst_ret.build();
+    if (!instance_result) {
+        throw std::runtime_error("Cannot create a Vulkan instance: " + instance_result.error().message());
+    }
 
     vkb::Instance vkb_inst = instance_result.value();
 
@@ -976,17 +992,20 @@ void VulkanEngine::initVulkan() {
     requiredFeatures.multiDrawIndirect = VK_TRUE;
     // The depth pyramid indexes its mip array with a push constant.
     requiredFeatures.shaderStorageImageArrayDynamicIndexing = VK_TRUE;
-    vkb::PhysicalDevice physicalDevice = selector.set_minimum_version(1, 3)
-                                             .set_required_features(requiredFeatures)
-                                             .set_required_features_13(features13)
-                                             .set_required_features_12(features12)
-                                             .set_required_features_11(features11)
-                                             .set_surface(surface)
-                                             .add_required_extension(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME)
-                                             .add_required_extension(VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME)
-                                             .add_required_extension_features(maintenanceFeatures)
-                                             .select()
-                                             .value();
+    auto deviceResult = selector.set_minimum_version(1, 3)
+                            .set_required_features(requiredFeatures)
+                            .set_required_features_13(features13)
+                            .set_required_features_12(features12)
+                            .set_required_features_11(features11)
+                            .set_surface(surface)
+                            .add_required_extension(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME)
+                            .add_required_extension(VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME)
+                            .add_required_extension_features(maintenanceFeatures)
+                            .select();
+    if (!deviceResult) {
+        throw std::runtime_error("No GPU has the required Vulkan features: " + deviceResult.error().message());
+    }
+    vkb::PhysicalDevice physicalDevice = deviceResult.value();
 
     VkPhysicalDeviceFeatures features{};
     features.samplerAnisotropy = VK_TRUE;

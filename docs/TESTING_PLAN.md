@@ -8,8 +8,8 @@ How to test this renderer, what exists today, and what to build next.
 |---|---|---|---|
 | 1 | Unit tests for CPU code | No | Done |
 | 2 | Move lifetime rules out of Vulkan code and test them | No | Done |
-| 3 | Run the renderer without a window, fail on validation errors | Yes, or a CPU driver | Next |
-| 4 | Compare rendered images with approved ones | Same as step 3 | Planned, after 3 |
+| 3 | Run the renderer in a hidden window, fail on validation errors | Yes, or a CPU driver | Done |
+| 4 | Compare rendered images with approved ones | Same as step 3 | Next |
 
 Update this table when a step changes.
 
@@ -28,7 +28,7 @@ A third question, **does it look right?**, needs image comparison. Validation pa
 |---|---|
 | Math, parsing, sorting, import, input handling | A unit test in `tests/` |
 | When something is freed or reused | Move the rule into a class without Vulkan calls, then a unit test |
-| Barriers, layouts, descriptors, resize, shutdown | Step 3. Until then, a Debug run with validation |
+| Barriers, layouts, descriptors, loading, resize, shutdown | `tests/render_test.cpp` |
 | Shaders, or anything about how a frame looks | Step 4. Until then, look at it |
 
 ## Run the tests
@@ -47,7 +47,14 @@ cmake-build-debug/tests/unit_tests.exe --test-case="dds:*"
 cmake-build-debug/tests/unit_tests.exe --list-test-cases
 ```
 
-CI runs both programs in the Windows build job, which must pass before a merge.
+The render tests are a separate program, because they need a Vulkan driver:
+
+```sh
+cmake --build cmake-build-debug --target render_tests
+bin/render_tests.exe
+```
+
+CI runs all three programs in the Windows build job, which must pass before a merge.
 
 ## Add a test
 
@@ -91,25 +98,29 @@ These tests prove the rule, not that callers pass the right value. Step 3 covers
 
 **Full texture array:** a load checks for all its slots before it reserves any. It waits when released slots will be enough, and otherwise fails with a message. A reload needs slots for the old and the new copy at once, because the old one stays until the new one is ready.
 
-## Step 3: run without a window
+## Step 3: run in a hidden window (done)
 
-`VulkanEngine::init` always creates a window, a surface and a swapchain, so the renderer cannot run in CI. The frame itself is already drawn into the engine's own images. Only `recordBlitPass` copies the result to the swapchain, so that is the place to split.
+`render_tests` starts the real engine with `EngineOptions{.validation = true, .showWindow = false}`. Each test draws some frames, shuts down, and fails if `VulkanEngine::validationErrors` is not zero.
 
-1. Make the window, surface, swapchain and ImGui optional at startup. Without them, skip acquire, blit and present.
-2. Count validation errors. The default debug messenger only prints them. Use a callback that a test can read.
-3. Add a `render_tests` program that fails on any validation error. Cover:
-   - start, draw a few frames, shut down
-   - load a scene, replace it several times, unload it
-   - change the render size
-   - each culling mode, with bloom and shadows on and off
-4. Run it locally on a real GPU.
-5. Try it in CI with a CPU Vulkan driver, such as Mesa's lavapipe.
+| Covered | How |
+|---|---|
+| Startup, resize, shutdown | Empty scene, and closing during a load |
+| Loading and reloading | The old copy and its texture slots are freed, and the whole model is drawn |
+| Culling modes, shadows, bloom | Each mode, with both effects on and off |
+| Full texture array | A load that must fail, and one that must wait for the GPU |
 
-**Check before step 5:** nobody has tested whether a CPU driver supports what the engine asks for. See `VulkanEngine::initVulkan`: Vulkan 1.3, push descriptors, buffer device address, descriptor indexing, indirect draw count. Swapchain maintenance is needed only with a window.
+Validation also tracks what shaders read and write, so it finds a missing barrier after a compute pass. The layer calls this a heuristic: if it reports a hazard that is not real, check that setting in `VulkanEngine::initVulkan` first.
 
-Validation only sees code that runs, so a path no test takes stays unchecked. Resize, minimize and present still need a window: `scripts/renderer-smoke.ps1` covers part of that on a local machine.
+One test makes a deliberate mistake and expects one error. Without it, a missing validation layer would make every test pass.
 
-**Done when** `render_tests` passes locally, and either runs in CI or this doc says why it cannot.
+In CI, `scripts/ci/install-vulkan-driver.ps1` installs lavapipe, Mesa's CPU Vulkan driver. It supports everything the engine asks for.
+
+Validation only sees code that runs. Not covered yet:
+
+- Minimizing and restoring. `scripts/renderer-smoke.ps1` covers it on a local machine.
+- Editor panels and gizmos beyond their first state.
+- Authored lights: the test model has none.
+- Driver differences: CI sees only lavapipe.
 
 ## Step 4: compare images
 
@@ -123,6 +134,8 @@ Drivers and GPUs give slightly different pixels, so approve images from the one 
 ## Decisions
 
 - **doctest** for unit tests: one header, quick to compile, and Godot uses it for its engine tests. It is vendored in `third_party/doctest`, like ImGui and stb, so it adds nothing to the vcpkg build or the demo package.
+- **A hidden window, not a windowless mode.** The engine barely changes, and the swapchain is tested too. It needs a desktop session, which GitHub's Windows runners have. Go windowless only if that stops being true.
+- **`tests/assets/`** holds small models with a clear license, for tests that need a real file. Credit each one in its README.
 - **No fake Vulkan backend.** wgpu has one because it wraps several graphics APIs. Here it would be a lot of code that mostly tests itself.
 - **`exercises/` stays separate.** Those are learning exercises. CI runs them too.
 

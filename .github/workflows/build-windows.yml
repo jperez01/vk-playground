@@ -34,6 +34,18 @@ jobs:
           "%CI_CMAKE%" --build out/ci-build --target unit_tests rendering_exercises
           if errorlevel 1 exit /b 1
           ctest --test-dir out/ci-build --output-on-failure --no-tests=error
+      - name: Install a CPU Vulkan driver
+        shell: pwsh
+        run: ./scripts/ci/install-vulkan-driver.ps1 -ToolsDirectory (Join-Path $env:RUNNER_TEMP 'vulkan-driver')
+      - name: Build and run render tests
+        shell: cmd
+        timeout-minutes: 10
+        run: |
+          call "%CI_VCVARSALL%" x64 >nul
+          if errorlevel 1 exit /b 1
+          "%CI_CMAKE%" --build out/ci-build --target render_tests
+          if errorlevel 1 exit /b 1
+          bin\render_tests.exe
       - name: Run clang-tidy
         shell: pwsh
         run: |
