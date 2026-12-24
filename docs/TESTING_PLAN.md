@@ -9,7 +9,7 @@ How to test this renderer, what exists today, and what to build next.
 | 1 | Unit tests for CPU code | No | Done |
 | 2 | Move lifetime rules out of Vulkan code and test them | No | Done |
 | 3 | Run the renderer in a hidden window, fail on validation errors | Yes, or a CPU driver | Done |
-| 4 | Compare rendered images with approved ones | Same as step 3 | Started: four pictures |
+| 4 | Compare rendered images with approved ones | Same as step 3 | Started: five pictures |
 
 Update this table when a step changes.
 
@@ -135,7 +135,7 @@ There are three kinds of check. All use the frame after tone mapping, without ed
 | Picture | Catches |
 |---|---|
 | `alpha-blend-modes` | Opaque, blended and cutout materials, and texture loading |
-| `view-base-color`, `view-normal`, `view-wireframe` | View modes with textures, a normal map, and blended and cutout materials |
+| `view-base-color`, `view-normal`, `view-wireframe`, `view-lighting-only` | View modes with textures, a normal map, and blended and cutout materials |
 
 Next: a box on a floor in sunlight, spheres from smooth to rough, and a bright emitter with bloom.
 

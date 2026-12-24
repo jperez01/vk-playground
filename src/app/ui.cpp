@@ -369,6 +369,7 @@ void drawViewModeMenu(VulkanEngine& engine) {
             engine.sceneData.viewMode = mode;
     };
     item("Lit", VIEW_MODE_LIT);
+    item("Lighting only", VIEW_MODE_LIGHTING_ONLY);
     ImGui::SeparatorText("Material");
     item("Base color", VIEW_MODE_BASE_COLOR);
     item("Normal", VIEW_MODE_NORMAL);
@@ -379,8 +380,11 @@ void drawViewModeMenu(VulkanEngine& engine) {
     ImGui::SeparatorText("Geometry");
     item("Vertex normal", VIEW_MODE_VERTEX_NORMAL);
     item("UV", VIEW_MODE_UV);
+    item("Texture density", VIEW_MODE_TEXTURE_DENSITY);
     item("Depth", VIEW_MODE_DEPTH);
     item("Wireframe", VIEW_MODE_WIREFRAME, engine.wireframeSupported);
+    ImGui::SeparatorText("Shadows");
+    item("Cascades", VIEW_MODE_SHADOW_CASCADES);
     ImGui::SeparatorText("Light clusters");
     item("Tiles (x, y)", VIEW_MODE_CLUSTER_TILES);
     item("Depth slices (z)", VIEW_MODE_CLUSTER_SLICES);
@@ -394,7 +398,7 @@ void drawPostProcessing(VulkanEngine& engine) {
     if (const ImGuiWindow* files = ImGui::FindWindowByName("Files / Inspector"); files && files->DockId)
         ImGui::SetNextWindowDockID(files->DockId, ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Post-processing", &state.postProcessingOpen, ImGuiWindowFlags_NoFocusOnAppearing)) {
-        if (engine.sceneData.viewMode != VIEW_MODE_LIT) ImGui::TextDisabled("Only applied in the Lit view mode.");
+        if (!usesPostProcessing(engine.sceneData.viewMode)) ImGui::TextDisabled("Not applied in this view mode.");
         ImGui::SeparatorText("Tone mapping");
         ImGui::DragFloat("Exposure", &engine.post.exposure, 0.01f, 0.01f, 32.f, "%.2f", ImGuiSliderFlags_Logarithmic);
         int tonemapOperator = static_cast<int>(engine.post.tonemapOperator);

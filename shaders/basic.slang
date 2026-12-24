@@ -83,26 +83,35 @@ float shadowDepth(int cascade, float2 uv) {
     return globalTextures[sceneData.shadowTexIDs.z].SampleLevel(uv, 0.0f).x;
 }
 
-// Fraction of the sun's light that reaches worldPos (1 = fully lit), from the cascaded shadow maps.
-// N is the geometric normal, L points toward the sun.
-float sunShadow(float3 worldPos, float3 N, float3 L) {
-    if (sceneData.shadowEnabled == 0) return 1.0f;
+// False where no shadow map covers worldPos. N is the geometric normal, L points toward the sun.
+bool findShadowTexel(float3 worldPos, float3 N, float3 L, out int cascade, out float2 uv, out float receiver) {
+    cascade = 0;
+    uv = float2(0.0f);
+    receiver = 0.0f;
+    if (sceneData.shadowEnabled == 0) return false;
 
     float viewDepth = -mul(sceneData.view, float4(worldPos, 1.0f)).z;
-    int cascade = 0;
     if (viewDepth > sceneData.cascadeSplits.x) cascade = 1;
     if (viewDepth > sceneData.cascadeSplits.y) cascade = 2;
-    if (viewDepth > sceneData.cascadeSplits.z) return 1.0f;
+    if (viewDepth > sceneData.cascadeSplits.z) return false;
 
     // Offset the receiver along its normal, most where the surface grazes the light.
     float NoL = saturate(dot(N, L));
     float texel = sceneData.cascadeTexelSize[cascade];
     float3 p = worldPos + N * (sceneData.shadowNormalBiasTexels * texel * sqrt(saturate(1.0f - NoL * NoL)));
     float4 clip = mul(sceneData.cascadeViewProj[cascade], float4(p, 1.0f));
-    float2 uv = clip.xy * 0.5f + 0.5f;
-    if (any(uv < 0.0f) || any(uv > 1.0f)) return 1.0f;
+    uv = clip.xy * 0.5f + 0.5f;
+    receiver = clip.z + sceneData.cascadeDepthBias[cascade];
+    return all(uv >= 0.0f) && all(uv <= 1.0f);
+}
 
-    float receiver = clip.z + sceneData.cascadeDepthBias[cascade];
+// Fraction of the sun's light that reaches worldPos (1 = fully lit), from the cascaded shadow maps.
+float sunShadow(float3 worldPos, float3 N, float3 L) {
+    int cascade;
+    float2 uv;
+    float receiver;
+    if (!findShadowTexel(worldPos, N, L, cascade, uv, receiver)) return 1.0f;
+
     // Box filter 3 texels wide with bilinear edge weights: compare the 4x4 texels around the point and weight the
     // outer ring by the fractional position, so the result changes smoothly instead of in texel steps.
     float2 texelPos = uv * float(SHADOW_MAP_SIZE) - 0.5f;
@@ -301,7 +310,32 @@ float3 displayValue(float3 value) {
     return select(value <= 0.04045f, lo, hi);
 }
 
-// The picture for every view mode except VIEW_MODE_LIT.
+float3 shadowCascadeColor(float3 worldPos, float3 N) {
+    const int light = sceneData.shadowLightIndex;
+    const float3 L = normalize(light < 0 ? -sceneData.sunlightDirection.xyz : -sceneLights[light].direction);
+    int cascade;
+    float2 uv;
+    float receiver;
+    if (!findShadowTexel(worldPos, N, L, cascade, uv, receiver)) return float3(0.5f);
+    const float3 color = float3(cascade == 0, cascade == 1, cascade == 2);
+    return color * lerp(0.2f, 1.0f, sunShadow(worldPos, N, L));
+}
+
+// Green: one texel per pixel; blue: a quarter or less; red: four or more, measured along one axis.
+float3 textureDensityColor(int textureID, float2 uv) {
+    uint width, height;
+    globalTextures[textureID].GetDimensions(width, height);
+    // Materials without a texture use a single white texel.
+    if (width * height == 1) return float3(0.5f);
+    const float2 size = float2(width, height);
+    const float2 dx = ddx(uv) * size;
+    const float2 dy = ddy(uv) * size;
+    const float texelsPerPixel = sqrt(abs(dx.x * dy.y - dx.y * dy.x));
+    const float t = clamp(log2(max(texelsPerPixel, 1e-6f)) / 2.0f, -1.0f, 1.0f);
+    return float3(max(t, 0.0f), 1.0f - abs(t), max(-t, 0.0f));
+}
+
+// The picture for the view modes that show a value instead of lighting.
 float3 viewModeColor(VertexOutput input, Surface surface) {
     const uint clustersPerSlice = CLUSTER_COUNT_X * CLUSTER_COUNT_Y;
     switch (sceneData.viewMode) {
@@ -314,6 +348,7 @@ float3 viewModeColor(VertexOutput input, Surface surface) {
         case VIEW_MODE_OCCLUSION: return displayValue(float3(surface.occlusion));
         case VIEW_MODE_VERTEX_NORMAL: return displayValue(surface.geometricNormal * 0.5f + 0.5f);
         case VIEW_MODE_UV: return displayValue(float3(frac(input.outTexCoords), 0.0f));
+        case VIEW_MODE_TEXTURE_DENSITY: return displayValue(textureDensityColor(input.outTextureIDs.x, input.outTexCoords));
         case VIEW_MODE_DEPTH: {
             // White at the near plane, black at the far plane. Logarithmic, because the far plane is very distant.
             const float near = sceneData.clusterParams.z;
@@ -322,6 +357,7 @@ float3 viewModeColor(VertexOutput input, Surface surface) {
             return displayValue(float3(saturate(1.0f - log(viewDepth / near) / log(far / near))));
         }
         case VIEW_MODE_WIREFRAME: return displayValue(float3(0.85f));
+        case VIEW_MODE_SHADOW_CASCADES: return displayValue(shadowCascadeColor(input.outWorldPos, surface.geometricNormal));
         case VIEW_MODE_CLUSTER_TILES: return displayValue(clusterDebugColor(pixelCluster(input) % clustersPerSlice));
         case VIEW_MODE_CLUSTER_SLICES: return displayValue(clusterDebugColor(pixelCluster(input) / clustersPerSlice));
         case VIEW_MODE_CLUSTER_LIGHTS: return displayValue(lightCountColor(clusters[pixelCluster(input)].count));
@@ -336,9 +372,14 @@ void fragmentMain(
     out float4 outFragColor : SV_Target0
 ) {
     bool cutOut;
-    const Surface surface = readSurface(input, isFrontFace, cutOut);
+    Surface surface = readSurface(input, isFrontFace, cutOut);
+    if (sceneData.viewMode == VIEW_MODE_LIGHTING_ONLY) {
+        surface.albedo = float3(0.5f);
+        surface.metallic = 0.0f;
+        surface.emissive = float3(0.0f);
+    }
 
-    if (sceneData.viewMode != VIEW_MODE_LIT) {
+    if (sceneData.viewMode != VIEW_MODE_LIT && sceneData.viewMode != VIEW_MODE_LIGHTING_ONLY) {
         // Blended surfaces show their own values, not a mix with what is behind them.
         outFragColor = float4(viewModeColor(input, surface), 1.0f);
     } else {

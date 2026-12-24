@@ -105,6 +105,11 @@ struct PostSettings {
     BloomSettings bloom;
 };
 
+// The other view modes show exact values.
+inline bool usesPostProcessing(int viewMode) {
+    return viewMode == VIEW_MODE_LIT || viewMode == VIEW_MODE_LIGHTING_ONLY;
+}
+
 // The scene lights uploaded to the GPU this frame, in shader index order. Built once per frame by gatherLights(), so
 // the upload and the shadow caster's index can never disagree.
 struct UploadedLights {
