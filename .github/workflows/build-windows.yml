@@ -26,35 +26,9 @@ jobs:
           persist-credentials: false
       - name: Build and upload development package
         uses: ./.github/actions/package-windows
-      - name: Build and run CPU tests
-        shell: cmd
-        run: |
-          call "%CI_VCVARSALL%" x64 >nul
-          if errorlevel 1 exit /b 1
-          "%CI_CMAKE%" --build out/ci-build --target unit_tests rendering_exercises
-          if errorlevel 1 exit /b 1
-          ctest --test-dir out/ci-build --output-on-failure --no-tests=error
-      - name: Install a CPU Vulkan driver
-        shell: pwsh
-        run: ./scripts/ci/install-vulkan-driver.ps1 -ToolsDirectory (Join-Path $env:RUNNER_TEMP 'vulkan-driver')
-      - name: Build render tests
-        shell: cmd
-        run: |
-          call "%CI_VCVARSALL%" x64 >nul
-          if errorlevel 1 exit /b 1
-          "%CI_CMAKE%" --build out/ci-build --target render_tests
-      - name: Run render tests
-        shell: pwsh
-        timeout-minutes: 10
-        run: ./scripts/run-tests-in-parallel.ps1 -Executable bin/render_tests.exe
-      - name: Upload render test pictures
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: render-test-pictures-${{ github.run_id }}-${{ github.run_attempt }}
-          path: out/ci-build/tests/render-output/
-          if-no-files-found: ignore
-          retention-days: 14
+      - name: Run tests
+        uses: ./.github/actions/test-windows
+        timeout-minutes: 15
 
   clang-tidy:
     name: Run clang-tidy
@@ -65,11 +39,19 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Configure the build
+      - name: Configure a Debug build with AddressSanitizer
         uses: ./.github/actions/configure-windows
-      - name: Copy the SDL headers into the build tree
-        shell: pwsh
-        run: '& $env:CI_CMAKE --build out/ci-build --target sdl_headers_copy'
+        with:
+          build-type: Debug
+          asan: 'ON'
+      - name: Build Debug and run CPU tests with AddressSanitizer
+        shell: cmd
+        run: |
+          call "%CI_VCVARSALL%" x64 >nul
+          if errorlevel 1 exit /b 1
+          "%CI_CMAKE%" --build out/ci-build --target demo unit_tests rendering_exercises
+          if errorlevel 1 exit /b 1
+          ctest --test-dir out/ci-build --output-on-failure --no-tests=error
       - name: Run clang-tidy
         shell: pwsh
         run: |

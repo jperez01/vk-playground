@@ -1,5 +1,14 @@
 name: Configure Windows build
-description: Provision the pinned toolchain and configure an optimized x64 build in out/ci-build.
+description: Provision the pinned toolchain and configure an x64 build in out/ci-build.
+inputs:
+  build-type:
+    description: CMake build type.
+    required: false
+    default: RelWithDebInfo
+  asan:
+    description: ON to build with AddressSanitizer.
+    required: false
+    default: 'OFF'
 runs:
   using: composite
   steps:
@@ -25,12 +34,15 @@ runs:
         path: ${{ runner.temp }}/vk-demo-vcpkg-binaries
         key: vcpkg-${{ runner.os }}-x64-msvc-${{ steps.tools.outputs.msvc-version }}-sdk-${{ steps.tools.outputs.sdk-version }}-cmake-${{ steps.tools.outputs.cmake-version }}-${{ steps.tools.outputs.vcpkg-ref }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-ports/**', 'scripts/ci/windows-toolchain.json') }}
 
-    - name: Configure optimized x64 build
+    - name: Configure x64 build
       shell: cmd
+      env:
+        BUILD_TYPE: ${{ inputs.build-type }}
+        ASAN: ${{ inputs.asan }}
       run: |
         call "%CI_VCVARSALL%" x64 > out\ci-logs\vcvars.log 2>&1
         if errorlevel 1 (type out\ci-logs\vcvars.log & exit /b 1)
-        "%CI_CMAKE%" -S . -B out/ci-build -G Ninja "-DCMAKE_MAKE_PROGRAM=%CI_NINJA%" -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_TOOLCHAIN_FILE=%CI_VCPKG_ROOT%/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows > out\ci-logs\configure.log 2>&1
+        "%CI_CMAKE%" -S . -B out/ci-build -G Ninja "-DCMAKE_MAKE_PROGRAM=%CI_NINJA%" -DCMAKE_BUILD_TYPE=%BUILD_TYPE% -DENABLE_ASAN=%ASAN% "-DCMAKE_TOOLCHAIN_FILE=%CI_VCPKG_ROOT%/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows > out\ci-logs\configure.log 2>&1
         set CONFIGURE_EXIT=%errorlevel%
         type out\ci-logs\configure.log
         if not exist out\ci-build\CMakeCache.txt exit /b 1

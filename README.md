@@ -237,6 +237,8 @@ bin/render_tests.exe
 
 [The testing plan](docs/TESTING_PLAN.md) explains what to test where, and what comes next.
 
+To stop on memory errors while the tests run, configure a separate Debug build with `-DENABLE_ASAN=ON`. CI does this too.
+
 ## Code checks
 
 CI runs clang-tidy on each pull request, and any finding fails the build. The rules are in `.clang-tidy`, which clangd also reads. To run the same check locally, use PowerShell 7 and LLVM 23 with a configured build tree:

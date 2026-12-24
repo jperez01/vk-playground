@@ -29,6 +29,9 @@ jobs:
         uses: ./.github/actions/package-windows
         with:
           version: ${{ github.ref_name }}
+      - name: Run tests
+        uses: ./.github/actions/test-windows
+        timeout-minutes: 15
 
   draft-release:
     name: Create draft release from verified artifacts
