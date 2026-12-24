@@ -54,7 +54,7 @@ cmake --build cmake-build-debug --target render_tests
 bin/render_tests.exe
 ```
 
-CI runs all three programs in the Windows build job, which must pass before a merge.
+CI runs all three programs in the Windows build job, which must pass before a merge. There, `scripts/run-tests-in-parallel.ps1` runs each render test in its own process, one per CPU core at a time, and prints the output of failed tests only.
 
 ## Add a test
 
