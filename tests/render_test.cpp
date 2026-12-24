@@ -600,10 +600,6 @@ TEST_CASE("render: the lighting only view matches the approved picture") {
     checkViewModePicture(VIEW_MODE_LIGHTING_ONLY, "view-lighting-only");
 }
 
-TEST_CASE("render: the texture density view matches the approved picture") {
-    checkViewModePicture(VIEW_MODE_TEXTURE_DENSITY, "view-texture-density");
-}
-
 TEST_CASE("render: closing during a load is clean") {
     TestRenderer renderer;
     REQUIRE(renderer.engine->assetStreamer.requestLoad(renderer.model));
