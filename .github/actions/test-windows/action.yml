@@ -6,10 +6,8 @@ runs:
     - name: Build and run CPU tests
       shell: cmd
       run: |
-        call "%CI_VCVARSALL%" x64 >nul
-        if errorlevel 1 exit /b 1
-        "%CI_CMAKE%" --build out/ci-build --target unit_tests rendering_exercises
-        if errorlevel 1 exit /b 1
+        call "%CI_VCVARSALL%" x64 >nul || exit /b 1
+        "%CI_CMAKE%" --build out/ci-build --target unit_tests rendering_exercises || exit /b 1
         ctest --test-dir out/ci-build --output-on-failure --no-tests=error
 
     - name: Install a CPU Vulkan driver
@@ -19,8 +17,7 @@ runs:
     - name: Build render tests
       shell: cmd
       run: |
-        call "%CI_VCVARSALL%" x64 >nul
-        if errorlevel 1 exit /b 1
+        call "%CI_VCVARSALL%" x64 >nul || exit /b 1
         "%CI_CMAKE%" --build out/ci-build --target render_tests
 
     - name: Run render tests

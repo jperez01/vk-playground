@@ -47,10 +47,8 @@ jobs:
       - name: Build Debug and run CPU tests with AddressSanitizer
         shell: cmd
         run: |
-          call "%CI_VCVARSALL%" x64 >nul
-          if errorlevel 1 exit /b 1
-          "%CI_CMAKE%" --build out/ci-build --target demo unit_tests rendering_exercises
-          if errorlevel 1 exit /b 1
+          call "%CI_VCVARSALL%" x64 >nul || exit /b 1
+          "%CI_CMAKE%" --build out/ci-build --target demo unit_tests rendering_exercises || exit /b 1
           ctest --test-dir out/ci-build --output-on-failure --no-tests=error
       - name: Run clang-tidy
         shell: pwsh
