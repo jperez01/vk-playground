@@ -413,11 +413,16 @@ void VulkanEngine::recordDepthPyramidPass(VkCommandBuffer cmd) {
     gpuProfiler.end(cmd, slot, GpuPass::DepthPyramid);
 }
 
+PostSettings VulkanEngine::activePostSettings() const {
+    if (sceneData.viewMode == VIEW_MODE_LIT) return post;
+    return {.exposure = 1.f, .tonemapOperator = TONEMAP_NONE, .bloom = {.enabled = false}};
+}
+
 // Builds the bloom chain from the HDR draw image (see BloomPass).
 void VulkanEngine::recordBloomPass(VkCommandBuffer cmd) {
     const uint32_t slot = getCurrentFrameSlot();
     gpuProfiler.begin(cmd, slot, GpuPass::Bloom);
-    bloomPass.record(cmd, drawImage, drawExtent, post.bloom);
+    bloomPass.record(cmd, drawImage, drawExtent, activePostSettings().bloom);
     gpuProfiler.end(cmd, slot, GpuPass::Bloom);
 }
 
@@ -432,10 +437,11 @@ void VulkanEngine::recordTonemapPass(VkCommandBuffer cmd) {
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, postProcessPipeline);
     const glm::vec2 bloomUvPerTexel = bloomPass.uvPerTexel(drawExtent);
+    const PostSettings settings = activePostSettings();
     GPUTonemapPushConstants tonemapConstants{};
-    tonemapConstants.exposure = post.exposure;
-    tonemapConstants.tonemapOperator = post.tonemapOperator;
-    tonemapConstants.bloomIntensity = post.bloom.active() ? post.bloom.intensity : 0.f;
+    tonemapConstants.exposure = settings.exposure;
+    tonemapConstants.tonemapOperator = settings.tonemapOperator;
+    tonemapConstants.bloomIntensity = settings.bloom.active() ? settings.bloom.intensity : 0.f;
     tonemapConstants.bloomUvPerTexelX = bloomUvPerTexel.x;
     tonemapConstants.bloomUvPerTexelY = bloomUvPerTexel.y;
     vkCmdPushConstants(cmd, postProcessPipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(tonemapConstants),

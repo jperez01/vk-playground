@@ -2,8 +2,11 @@
 // errors from shutdown.
 #include <doctest.h>
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <memory>
 #include <stdexcept>
@@ -209,6 +212,19 @@ public:
     uint32_t expectedErrors{0};
 };
 
+// The share of pixels, 0 to 1, within 2 of `color` in every channel.
+double shareOfColor(const Image& image, const std::array<int, 3>& color) {
+    size_t matching = 0;
+    for (size_t i = 0; i < image.rgb.size(); i += 3) {
+        bool matches = true;
+        for (size_t channel = 0; channel < 3; channel++) {
+            matches &= std::abs(image.rgb[i + channel] - color[channel]) <= 2;
+        }
+        matching += matches;
+    }
+    return static_cast<double>(matching) / (static_cast<double>(image.rgb.size()) / 3.0);
+}
+
 }  // namespace
 
 // Without this, a missing validation layer would make every other test pass.
@@ -337,6 +353,90 @@ TEST_CASE("render: opaque, blended and cutout materials match the approved pictu
     renderer.camera.position = {0.f, 1.f, 5.6f};  // the model fills the width
     renderer.drawPictureFrames();
     renderer.checkPicture("alpha-blend-modes");
+}
+
+TEST_CASE("render: view modes show exact material values") {
+    TestRenderer renderer;
+    renderer.load(assetPath("OrientationTest.glb"));  // its materials are plain factors, without textures
+    struct Expected {
+        int mode;
+        std::array<int, 3> color;
+    };
+    // The box: base color (0.34, 0.68, 1), roughness 0.5, metalness 1, and a side that faces the camera (+Z).
+    const Expected box[] = {
+        {VIEW_MODE_BASE_COLOR, {158, 215, 255}},
+        {VIEW_MODE_NORMAL, {128, 128, 255}},
+        {VIEW_MODE_VERTEX_NORMAL, {128, 128, 255}},
+        {VIEW_MODE_ROUGHNESS, {128, 128, 128}},
+        {VIEW_MODE_METALNESS, {255, 255, 255}},
+        {VIEW_MODE_OCCLUSION, {255, 255, 255}},
+        {VIEW_MODE_EMISSIVE, {0, 0, 0}},
+    };
+    for (const Expected& expected : box) {
+        CAPTURE(expected.mode);
+        renderer.engine->sceneData.viewMode = expected.mode;
+        renderer.drawPictureFrames();
+        CHECK(shareOfColor(renderer.capture(), expected.color) > 0.05);
+    }
+}
+
+TEST_CASE("render: the depth view darkens with distance") {
+    TestRenderer renderer;
+    renderer.load(assetPath("OrientationTest.glb"));
+    renderer.engine->sceneData.viewMode = VIEW_MODE_DEPTH;
+    const auto brightest = [&](float distance) {
+        renderer.camera.position.z = distance;
+        renderer.drawPictureFrames();
+        return static_cast<int>(std::ranges::max(renderer.capture().rgb));
+    };
+    const int closeUp = brightest(7.f);
+    const int distant = brightest(14.f);
+    CHECK(closeUp < 255);
+    CHECK(distant < closeUp);
+}
+
+TEST_CASE("render: post-processing changes only the lit view") {
+    TestRenderer renderer;
+    renderer.load(assetPath("OrientationTest.glb"));
+    const PostSettings defaults;
+    const PostSettings strong{.exposure = 4.f,
+                              .tonemapOperator = TONEMAP_REINHARD,
+                              .bloom = {.enabled = true, .intensity = 1.f, .threshold = 0.f}};
+    const auto draw = [&](int mode, const PostSettings& settings) {
+        renderer.engine->sceneData.viewMode = mode;
+        renderer.engine->post = settings;
+        renderer.drawPictureFrames();
+        return renderer.capture();
+    };
+    const Image lit = draw(VIEW_MODE_LIT, defaults);
+    CHECK(draw(VIEW_MODE_LIT, strong) != lit);
+    for (int mode = VIEW_MODE_BASE_COLOR; mode <= VIEW_MODE_CLUSTER_LIGHTS; mode++) {
+        const Image expected = draw(mode, defaults);
+        CHECK(expected != lit);
+        draw(mode, strong);
+        renderer.checkSamePicture(expected, "view-mode-" + std::to_string(mode));
+    }
+    draw(VIEW_MODE_LIT, defaults);
+    renderer.checkSamePicture(lit, "view-mode-back-to-lit");
+}
+
+// Textured, blended and cutout materials.
+static void checkViewModePicture(int mode, const std::string& name) {
+    TestRenderer renderer;
+    renderer.load();
+    renderer.engine->cullMode = CullMode::Cpu;    // see "culling keeps blended surfaces"
+    renderer.camera.position = {0.f, 1.f, 5.6f};  // the model fills the width
+    renderer.engine->sceneData.viewMode = mode;
+    renderer.drawPictureFrames();
+    renderer.checkPicture(name);
+}
+
+TEST_CASE("render: the base color view matches the approved picture") {
+    checkViewModePicture(VIEW_MODE_BASE_COLOR, "view-base-color");
+}
+
+TEST_CASE("render: the normal view matches the approved picture") {
+    checkViewModePicture(VIEW_MODE_NORMAL, "view-normal");
 }
 
 TEST_CASE("render: closing during a load is clean") {

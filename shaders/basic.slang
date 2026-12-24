@@ -163,10 +163,56 @@ float3 directPBR(float3 N, float3 V, float3 L, float3 albedo, float roughness, f
     return (diffuse + specular) * PI * NoL * radiance;
 }
 
-float3 materialEmissive(VertexOutput input) {
-    float3 emissive = input.outEmissive;
-    if (input.outExtraTextureIDs.x >= 0) emissive *= globalTextures[input.outExtraTextureIDs.x].Sample(input.outTexCoords).xyz;
-    return emissive;
+// A material's values at one pixel, as the lighting uses them. The view modes show these same values.
+struct Surface {
+    float3 albedo;
+    float alpha;             // 1 unless the material blends
+    float3 geometricNormal;  // interpolated vertex normal; both normals point toward the viewer on back faces
+    float3 normal;           // with the normal map applied
+    float occlusion;
+    float roughness;
+    float metallic;
+    float3 emissive;
+};
+
+// `cutOut` is returned instead of discarding here, so that the caller can discard after its last derivative.
+Surface readSurface(VertexOutput input, bool isFrontFace, out bool cutOut) {
+    const int flags = input.outTextureIDs.w;
+    const float2 uv = input.outTexCoords;
+    const float4 baseColor = globalTextures[input.outTextureIDs.x].Sample(uv) * input.outColorFactor;
+    cutOut = baseColor.w < input.outAlphaCutoff;
+    const bool backFace = (flags & MATERIAL_FLAG_TWO_SIDED) != 0 && isFrontFace == (input.outMirrored != 0);
+    const float facing = backFace ? -1.0f : 1.0f;
+
+    Surface surface;
+    surface.albedo = baseColor.xyz;
+    surface.alpha = (flags & MATERIAL_FLAG_ALPHA_BLEND) != 0 ? baseColor.w : 1.0f;
+
+    float3 N = normalize(input.outNormal);
+    surface.geometricNormal = N * facing;
+    // Materials without PBR textures are lit with the vertex normal only.
+    if ((flags & MATERIAL_FLAG_PBR_TEXTURES) != 0 && input.outTextureIDs.z >= 0) {
+        float2 mapRG = globalTextures[input.outTextureIDs.z].Sample(uv).xy;
+        if ((flags & MATERIAL_FLAG_GLTF_MAPS) != 0) mapRG.y = 1.0f - mapRG.y;
+        N = applyNormalMap(N, input.outWorldPos, uv, mapRG, input.outMetalRoughFactors.z);
+    }
+    surface.normal = N * facing;
+
+    const float3 orm = globalTextures[input.outTextureIDs.y].Sample(uv).xyz;
+    float occlusion = (flags & MATERIAL_FLAG_GLTF_MAPS) != 0 ? 1.0f : orm.x;
+    float roughnessSample = orm.y;
+    float metallicSample = orm.z;
+    // Separate single-channel maps replace the matching ORM channel.
+    if (input.outExtraTextureIDs.y >= 0) metallicSample = globalTextures[input.outExtraTextureIDs.y].Sample(uv).x;
+    if (input.outExtraTextureIDs.z >= 0) roughnessSample = globalTextures[input.outExtraTextureIDs.z].Sample(uv).x;
+    if (input.outExtraTextureIDs.w >= 0) occlusion = globalTextures[input.outExtraTextureIDs.w].Sample(uv).x;
+    surface.occlusion = lerp(1.0f, occlusion, input.outMetalRoughFactors.w);
+    surface.roughness = clamp(roughnessSample * input.outMetalRoughFactors.y, 0.045f, 1.0f);
+    surface.metallic = saturate(metallicSample * input.outMetalRoughFactors.x);
+
+    surface.emissive = input.outEmissive;
+    if (input.outExtraTextureIDs.x >= 0) surface.emissive *= globalTextures[input.outExtraTextureIDs.x].Sample(uv).xyz;
+    return surface;
 }
 
 uint clusterIndex(float2 pixel, float viewDepth) {
@@ -193,23 +239,12 @@ uint shadedLightIndex(uint cluster, uint n) {
     return sceneData.clusterShading != 0 ? clusters[cluster].lightIndices[n] : n;
 }
 
-float3 shadePBR(VertexOutput input, float3 albedo, float3 N) {
-    float3 orm = globalTextures[input.outTextureIDs.y].Sample(input.outTexCoords).xyz;
-    float occlusion = (input.outTextureIDs.w & MATERIAL_FLAG_GLTF_MAPS) != 0 ? 1.0f : orm.x;
-    float roughnessSample = orm.y;
-    float metallicSample = orm.z;
-    // Separate single-channel maps replace the matching ORM channel.
-    if (input.outExtraTextureIDs.y >= 0) metallicSample = globalTextures[input.outExtraTextureIDs.y].Sample(input.outTexCoords).x;
-    if (input.outExtraTextureIDs.z >= 0) roughnessSample = globalTextures[input.outExtraTextureIDs.z].Sample(input.outTexCoords).x;
-    if (input.outExtraTextureIDs.w >= 0) occlusion = globalTextures[input.outExtraTextureIDs.w].Sample(input.outTexCoords).x;
-    occlusion = lerp(1.0f, occlusion, input.outMetalRoughFactors.w);
-    float roughness = clamp(roughnessSample * input.outMetalRoughFactors.y, 0.045f, 1.0f);
-    float metallic = saturate(metallicSample * input.outMetalRoughFactors.x);
-
+float3 shadePBR(VertexOutput input, Surface surface) {
+    float3 N = surface.normal;
     float3 V = normalize(cameraPosition() - input.outWorldPos);
     float3 Lsun = normalize(-sceneData.sunlightDirection.xyz);
-    float3 Ngeo = normalize(input.outNormal);
-    float3 direct = directPBR(N, V, Lsun, albedo, roughness, metallic,
+    float3 Ngeo = surface.geometricNormal;
+    float3 direct = directPBR(N, V, Lsun, surface.albedo, surface.roughness, surface.metallic,
         sceneData.sunlightColor.xyz * lightVisibility(-1, input.outWorldPos, Ngeo, Lsun));
     uint cluster = pixelCluster(input);
     uint count = shadedLightCount(cluster);
@@ -219,11 +254,31 @@ float3 shadePBR(VertexOutput input, float3 albedo, float3 N) {
         float3 radiance = lightRadiance(sceneLights[i], input.outWorldPos, L);
         if (all(radiance <= 0.0f)) continue;
         radiance *= lightVisibility((int)i, input.outWorldPos, Ngeo, L);
-        direct += directPBR(N, V, L, albedo, roughness, metallic, radiance);
+        direct += directPBR(N, V, L, surface.albedo, surface.roughness, surface.metallic, radiance);
     }
 
     float3 ambient = lerp(float3(0.08f, 0.08f, 0.09f), float3(0.28f, 0.31f, 0.38f), N.y * 0.5f + 0.5f);
-    return direct + ambient * albedo * (1.0f - metallic) * occlusion;
+    return direct + ambient * surface.albedo * (1.0f - surface.metallic) * surface.occlusion;
+}
+
+// Materials without PBR textures: diffuse light only.
+float3 shadeDiffuse(VertexOutput input, Surface surface) {
+    float3 N = surface.geometricNormal;
+    float3 lightDir = -sceneData.sunlightDirection.xyz;
+    float3 direct = max(dot(lightDir, N), 0.0f) * surface.albedo * sceneData.sunlightColor.xyz
+        * lightVisibility(-1, input.outWorldPos, N, normalize(lightDir));
+
+    uint cluster = pixelCluster(input);
+    uint count = shadedLightCount(cluster);
+    for (uint n = 0; n < count; n++) {
+        uint i = shadedLightIndex(cluster, n);
+        float3 L;
+        float3 radiance = lightRadiance(sceneLights[i], input.outWorldPos, L);
+        if (all(radiance <= 0.0f)) continue;
+        radiance *= lightVisibility((int)i, input.outWorldPos, N, L);
+        direct += saturate(dot(L, N)) * surface.albedo * radiance;
+    }
+    return direct;
 }
 
 float3 clusterDebugColor(uint index) {
@@ -239,63 +294,59 @@ float3 lightCountColor(uint count) {
     return saturate(float3(2.0f * t - 1.0f, 1.0f - abs(2.0f * t - 1.0f), 1.0f - 2.0f * t));
 }
 
+// Undoes the sRGB encoding at the end of the frame, so that a data value of 0.5 is shown as 128 of 255.
+float3 displayValue(float3 value) {
+    float3 lo = value / 12.92f;
+    float3 hi = pow((value + 0.055f) / 1.055f, 2.4f);
+    return select(value <= 0.04045f, lo, hi);
+}
+
+// The picture for every view mode except VIEW_MODE_LIT.
+float3 viewModeColor(VertexOutput input, Surface surface) {
+    const uint clustersPerSlice = CLUSTER_COUNT_X * CLUSTER_COUNT_Y;
+    switch (sceneData.viewMode) {
+        // Colors keep the encoding.
+        case VIEW_MODE_BASE_COLOR: return surface.albedo;
+        case VIEW_MODE_EMISSIVE: return surface.emissive;
+        case VIEW_MODE_NORMAL: return displayValue(surface.normal * 0.5f + 0.5f);
+        case VIEW_MODE_ROUGHNESS: return displayValue(float3(surface.roughness));
+        case VIEW_MODE_METALNESS: return displayValue(float3(surface.metallic));
+        case VIEW_MODE_OCCLUSION: return displayValue(float3(surface.occlusion));
+        case VIEW_MODE_VERTEX_NORMAL: return displayValue(surface.geometricNormal * 0.5f + 0.5f);
+        case VIEW_MODE_UV: return displayValue(float3(frac(input.outTexCoords), 0.0f));
+        case VIEW_MODE_DEPTH: {
+            // White at the near plane, black at the far plane. Logarithmic, because the far plane is very distant.
+            const float near = sceneData.clusterParams.z;
+            const float far = sceneData.clusterParams.w;
+            const float viewDepth = -mul(sceneData.view, float4(input.outWorldPos, 1.0f)).z;
+            return displayValue(float3(saturate(1.0f - log(viewDepth / near) / log(far / near))));
+        }
+        case VIEW_MODE_CLUSTER_TILES: return displayValue(clusterDebugColor(pixelCluster(input) % clustersPerSlice));
+        case VIEW_MODE_CLUSTER_SLICES: return displayValue(clusterDebugColor(pixelCluster(input) / clustersPerSlice));
+        case VIEW_MODE_CLUSTER_LIGHTS: return displayValue(lightCountColor(clusters[pixelCluster(input)].count));
+        default: return float3(1.0f, 0.0f, 1.0f);
+    }
+}
+
 [shader("fragment")]
 void fragmentMain(
     VertexOutput input,
     bool isFrontFace : SV_IsFrontFace,
     out float4 outFragColor : SV_Target0
 ) {
-    float4 baseColor = globalTextures[input.outTextureIDs.x].Sample(input.outTexCoords);
-    baseColor *= input.outColorFactor;
-    const bool cutOut = baseColor.w < input.outAlphaCutoff;
-    const float alpha = (input.outTextureIDs.w & MATERIAL_FLAG_ALPHA_BLEND) != 0 ? baseColor.w : 1.0f;
-    const bool backFace = (input.outTextureIDs.w & MATERIAL_FLAG_TWO_SIDED) != 0 && isFrontFace == (input.outMirrored != 0);
-    const float facing = backFace ? -1.0f : 1.0f;
+    bool cutOut;
+    const Surface surface = readSurface(input, isFrontFace, cutOut);
 
-    if (sceneData.clusterDebugView != CLUSTER_VIEW_OFF) {
-        uint index = pixelCluster(input);
-        uint clustersPerSlice = CLUSTER_COUNT_X * CLUSTER_COUNT_Y;
-        uint shown = sceneData.clusterDebugView == CLUSTER_VIEW_TILES ? index % clustersPerSlice : index / clustersPerSlice;
-        outFragColor = float4(clusterDebugColor(shown), 1.0f);
-        if (sceneData.clusterDebugView == CLUSTER_VIEW_LIGHT_COUNT) outFragColor.xyz = lightCountColor(clusters[index].count);
-        if (cutOut) discard;
-        return;
+    if (sceneData.viewMode != VIEW_MODE_LIT) {
+        // Blended surfaces show their own values, not a mix with what is behind them.
+        outFragColor = float4(viewModeColor(input, surface), 1.0f);
+    } else {
+        const bool pbr = (input.outTextureIDs.w & MATERIAL_FLAG_PBR_TEXTURES) != 0;
+        float3 color;
+        if (pbr) color = shadePBR(input, surface);
+        else color = shadeDiffuse(input, surface);
+        outFragColor = float4(color + surface.emissive, surface.alpha);
     }
-
-    if ((input.outTextureIDs.w & MATERIAL_FLAG_PBR_TEXTURES) != 0) {
-        float3 N = normalize(input.outNormal);
-        if (input.outTextureIDs.z >= 0) {
-            float2 mapRG = globalTextures[input.outTextureIDs.z].Sample(input.outTexCoords).xy;
-            if ((input.outTextureIDs.w & MATERIAL_FLAG_GLTF_MAPS) != 0) mapRG.y = 1.0f - mapRG.y;
-            N = applyNormalMap(N, input.outWorldPos, input.outTexCoords, mapRG, input.outMetalRoughFactors.z);
-        }
-        input.outNormal *= facing;
-        outFragColor = float4(shadePBR(input, baseColor.xyz, N * facing) + materialEmissive(input), alpha);
-        // Discarding last keeps the derivatives above well defined.
-        if (cutOut) discard;
-        return;
-    }
-
-    input.outNormal *= facing;
-
-    float3 color = baseColor.xyz;
-    float3 lightDir = -sceneData.sunlightDirection.xyz;
-    float multiplier = max(dot(lightDir, normalize(input.outNormal)), 0.0f);
-
-    float3 Nl = normalize(input.outNormal);
-    float3 someColor = multiplier * color * sceneData.sunlightColor.xyz * lightVisibility(-1, input.outWorldPos, Nl, normalize(lightDir));
-
-    uint cluster = pixelCluster(input);
-    uint count = shadedLightCount(cluster);
-    for (uint n = 0; n < count; n++) {
-        uint i = shadedLightIndex(cluster, n);
-        float3 L;
-        float3 radiance = lightRadiance(sceneLights[i], input.outWorldPos, L);
-        if (all(radiance <= 0.0f)) continue;
-        radiance *= lightVisibility((int)i, input.outWorldPos, Nl, L);
-        someColor += saturate(dot(L, Nl)) * color * radiance;
-    }
-
-    outFragColor = float4(someColor + materialEmissive(input), alpha);
+    // Discarding last keeps the derivatives above well defined.
     if (cutOut) discard;
 }
