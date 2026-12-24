@@ -8,13 +8,15 @@
 struct SurfaceBinder {
     VkCommandBuffer cmd;
     VkDescriptorSet globalDescriptor;
+    VkPipeline overridePipeline = VK_NULL_HANDLE;  // when set, drawn with instead of each material's own pipeline
     MaterialPipeline* lastPipeline = nullptr;
     VkBuffer lastIndexBuffer = VK_NULL_HANDLE;
 
     void bind(MaterialPipeline* pipeline, VkBuffer indexBuffer) {
         if (pipeline != lastPipeline) {
             lastPipeline = pipeline;
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->pipeline);
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                              overridePipeline ? overridePipeline : pipeline->pipeline);
             vkCmdSetCullMode(cmd, pipeline->cullMode);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->layout, 0, 1, &globalDescriptor, 0,
                                     nullptr);

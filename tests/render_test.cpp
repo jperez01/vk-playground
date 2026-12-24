@@ -22,6 +22,7 @@
 #include <vk_resources.h>
 
 #include "image.h"
+#include "test_support.h"
 
 namespace {
 
@@ -355,6 +356,31 @@ TEST_CASE("render: opaque, blended and cutout materials match the approved pictu
     renderer.checkPicture("alpha-blend-modes");
 }
 
+TEST_CASE("render: materials without PBR textures get exact diffuse light") {
+    // A 4x4 square that faces the camera. OBJ materials without textures are plain white.
+    const TempDir files;
+    files.write("square.mtl", "newmtl plain\nKd 1 1 1\n");
+    const std::string square = files.write("square.obj",
+                                           "mtllib square.mtl\n"
+                                           "v -2 -1 0\nv 2 -1 0\nv 2 3 0\nv -2 3 0\n"
+                                           "vn 0 0 1\n"
+                                           "usemtl plain\n"
+                                           "f 1//1 2//1 3//1 4//1\n");
+    TestRenderer renderer;
+    VulkanEngine& engine = *renderer.engine;
+    renderer.load(square);
+    engine.shadows.enabled = false;
+    engine.post.bloom.enabled = false;
+    engine.post.tonemapOperator = TONEMAP_REINHARD;
+    engine.sceneData.sunlightColor = {1.f, 0.5f, 0.25f, 0.f};
+    engine.sceneData.sunlightDirection = {0.f, -0.6f, -0.8f, 0.f};
+    renderer.drawPictureFrames();
+
+    // The sun is 0.8 as strong at this angle: light (0.8, 0.4, 0.2), then x / (x + 1), then sRGB. Ambient or specular
+    // light would make it brighter.
+    CHECK(shareOfColor(renderer.capture(), {178, 146, 113}) > 0.05);
+}
+
 TEST_CASE("render: view modes show exact material values") {
     TestRenderer renderer;
     renderer.load(assetPath("OrientationTest.glb"));  // its materials are plain factors, without textures
@@ -393,6 +419,37 @@ TEST_CASE("render: the depth view darkens with distance") {
     const int distant = brightest(14.f);
     CHECK(closeUp < 255);
     CHECK(distant < closeUp);
+}
+
+TEST_CASE("render: wireframe draws only lines, the same in every culling mode") {
+    TestRenderer renderer;
+    VulkanEngine& engine = *renderer.engine;
+    if (!engine.wireframeSupported) {
+        MESSAGE("Skipped: this GPU cannot draw triangles as lines");
+        return;
+    }
+    engine.sceneData.viewMode = VIEW_MODE_WIREFRAME;
+    renderer.drawPictureFrames();
+    const Image empty = renderer.capture();
+    renderer.load(assetPath("OrientationTest.glb"));
+
+    engine.cullMode = CullMode::None;
+    engine.sceneData.viewMode = VIEW_MODE_BASE_COLOR;
+    renderer.drawPictureFrames();
+    const double solidShare = differingPixels(renderer.capture(), empty, kTolerance);
+    engine.sceneData.viewMode = VIEW_MODE_WIREFRAME;
+    renderer.drawPictureFrames();
+    const Image lines = renderer.capture();
+    const double lineShare = differingPixels(lines, empty, kTolerance);
+    CHECK(lineShare > 0.001);
+    CHECK(lineShare < solidShare / 2.0);
+    CHECK(shareOfColor(lines, {217, 217, 217}) == doctest::Approx(lineShare));
+
+    for (const CullMode mode : {CullMode::Cpu, CullMode::Gpu}) {
+        engine.cullMode = mode;
+        renderer.drawPictureFrames();
+        renderer.checkSamePicture(lines, "wireframe-cull-" + std::to_string(static_cast<int>(mode)));
+    }
 }
 
 TEST_CASE("render: post-processing changes only the lit view") {
@@ -437,6 +494,10 @@ TEST_CASE("render: the base color view matches the approved picture") {
 
 TEST_CASE("render: the normal view matches the approved picture") {
     checkViewModePicture(VIEW_MODE_NORMAL, "view-normal");
+}
+
+TEST_CASE("render: the wireframe view matches the approved picture") {
+    checkViewModePicture(VIEW_MODE_WIREFRAME, "view-wireframe");
 }
 
 TEST_CASE("render: closing during a load is clean") {

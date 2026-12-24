@@ -20,6 +20,7 @@
 #include "cpu_draw_list.h"
 #include "scene.h"
 #include "scene_import.h"
+#include "surface_binder.h"
 #include "gpu_profiler.h"
 #include "upload_batch.h"
 #include "editor_guides.h"
@@ -138,6 +139,8 @@ struct MeshPipelines {
     MaterialPipeline opaqueTwoSided;
     MaterialPipeline blended;
     MaterialPipeline blendedTwoSided;
+    // Draws any material as lines, with the same layout. Null when the GPU cannot draw triangles as lines.
+    VkPipeline wireframe{VK_NULL_HANDLE};
 
     MaterialPipeline* select(bool blend, bool twoSided) {
         if (blend) return twoSided ? &blendedTwoSided : &blended;
@@ -171,6 +174,7 @@ public:
     VkPhysicalDevice chosenGPU;
     VkDevice device;
     float maxSamplerAnisotropy{0.f};
+    bool wireframeSupported{false};
 
     VkQueue graphicsQueue;
     uint32_t graphicsQueueFamily;
@@ -333,6 +337,8 @@ private:
     // Host-writes this frame's scene uniforms and light buffer and records the dirty-object uploads. Must come after
     // updateScene and before any pass that reads them, and outside any rendering scope.
     void uploadSceneData(VkCommandBuffer cmd);
+    // Binds the current frame's mesh state, with the wireframe pipeline in that view mode.
+    SurfaceBinder surfaceBinder(VkCommandBuffer cmd);
     void drawGeometryGpuCulled(VkCommandBuffer cmd);
     void drawLateGeometryGpuCulled(VkCommandBuffer cmd);
 

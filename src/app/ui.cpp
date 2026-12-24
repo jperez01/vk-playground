@@ -364,8 +364,9 @@ void drawStats(VulkanEngine& engine) {
 
 void drawViewModeMenu(VulkanEngine& engine) {
     if (!ImGui::BeginMenu("View mode")) return;
-    const auto item = [&](const char* name, int mode) {
-        if (ImGui::MenuItem(name, nullptr, engine.sceneData.viewMode == mode)) engine.sceneData.viewMode = mode;
+    const auto item = [&](const char* name, int mode, bool enabled = true) {
+        if (ImGui::MenuItem(name, nullptr, engine.sceneData.viewMode == mode, enabled))
+            engine.sceneData.viewMode = mode;
     };
     item("Lit", VIEW_MODE_LIT);
     ImGui::SeparatorText("Material");
@@ -379,6 +380,7 @@ void drawViewModeMenu(VulkanEngine& engine) {
     item("Vertex normal", VIEW_MODE_VERTEX_NORMAL);
     item("UV", VIEW_MODE_UV);
     item("Depth", VIEW_MODE_DEPTH);
+    item("Wireframe", VIEW_MODE_WIREFRAME, engine.wireframeSupported);
     ImGui::SeparatorText("Light clusters");
     item("Tiles (x, y)", VIEW_MODE_CLUSTER_TILES);
     item("Depth slices (z)", VIEW_MODE_CLUSTER_SLICES);

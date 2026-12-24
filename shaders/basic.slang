@@ -321,6 +321,7 @@ float3 viewModeColor(VertexOutput input, Surface surface) {
             const float viewDepth = -mul(sceneData.view, float4(input.outWorldPos, 1.0f)).z;
             return displayValue(float3(saturate(1.0f - log(viewDepth / near) / log(far / near))));
         }
+        case VIEW_MODE_WIREFRAME: return displayValue(float3(0.85f));
         case VIEW_MODE_CLUSTER_TILES: return displayValue(clusterDebugColor(pixelCluster(input) % clustersPerSlice));
         case VIEW_MODE_CLUSTER_SLICES: return displayValue(clusterDebugColor(pixelCluster(input) / clustersPerSlice));
         case VIEW_MODE_CLUSTER_LIGHTS: return displayValue(lightCountColor(clusters[pixelCluster(input)].count));
@@ -347,6 +348,6 @@ void fragmentMain(
         else color = shadeDiffuse(input, surface);
         outFragColor = float4(color + surface.emissive, surface.alpha);
     }
-    // Discarding last keeps the derivatives above well defined.
-    if (cutOut) discard;
+    // Discarding last keeps the derivatives above well defined. Wireframe shows every triangle, cut out or not.
+    if (cutOut && sceneData.viewMode != VIEW_MODE_WIREFRAME) discard;
 }
