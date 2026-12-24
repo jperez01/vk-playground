@@ -7,8 +7,8 @@ How to test this renderer, what exists today, and what to build next.
 | Step | What | Needs a GPU | Status |
 |---|---|---|---|
 | 1 | Unit tests for CPU code | No | Done |
-| 2 | Move lifetime rules out of Vulkan code and test them | No | In progress: texture slots done |
-| 3 | Run the renderer without a window, fail on validation errors | Yes, or a CPU driver | Planned |
+| 2 | Move lifetime rules out of Vulkan code and test them | No | Done |
+| 3 | Run the renderer without a window, fail on validation errors | Yes, or a CPU driver | Next |
 | 4 | Compare rendered images with approved ones | Same as step 3 | Planned, after 3 |
 
 Update this table when a step changes.
@@ -79,19 +79,17 @@ Not covered yet:
 - OBJ materials, embedded textures, spot and directional lights
 - `CpuDrawList` and `pickNode`, which need a `GpuScene` filled in without a GPU
 
-## Step 2: lifetime rules
+## Step 2: lifetime rules (done)
 
-The renderer frees or reuses things once the GPU's timeline reaches a value. That rule is only a comparison of numbers. `RetireQueue` (`shared/retire_queue.h`) holds it once, with tests, and each place that waits for the GPU should use it:
+The renderer frees or reuses things once the GPU's timeline reaches a value. That rule is only a comparison of numbers. `RetireQueue` (`shared/retire_queue.h`) holds it once, with tests. Use it for anything new that waits for the GPU. Today that is:
 
-1. **Texture slots (done).** `TextureSlotPool` chooses the slot. `VulkanEngine` writes the descriptors.
-2. **`DeletionQueue`.** Replace its entry list. The locking and the Vulkan destroy calls stay.
-3. **`AssetStreamer`.** Replace `retireList`. The staging memory budget stays: it is one condition tied to thread waiting.
+- **Texture slots.** `TextureSlotPool` chooses the slot. `VulkanEngine` writes the descriptors.
+- **`DeletionQueue`.** It adds the locking and the Vulkan destroy calls.
+- **`AssetStreamer`.** It keeps staging buffers until the GPU has copied from them. The staging memory budget is not tested: it is one condition tied to thread waiting.
 
 These tests prove the rule, not that callers pass the right value. Step 3 covers part of that.
 
-**Known limit:** `reserveGlobalTexture` aborts when all 4096 slots are taken, even if released slots would be free a frame or two later. Replacing one very large scene with another can hit this. Fix: let the upload wait a frame and try again.
-
-**Done when** all three places use `RetireQueue`.
+**Full texture array:** a load checks for all its slots before it reserves any. It waits when released slots will be enough, and otherwise fails with a message. A reload needs slots for the old and the new copy at once, because the old one stays until the new one is ready.
 
 ## Step 3: run without a window
 

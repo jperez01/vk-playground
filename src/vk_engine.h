@@ -219,6 +219,7 @@ public:
 
     VkSemaphore timelineSemaphore{VK_NULL_HANDLE};
     uint64_t timelineValue{0};
+    uint64_t completedTimelineValue() const;  // the last submit the GPU has finished
 
     DeletionQueue deletionQueue;
 

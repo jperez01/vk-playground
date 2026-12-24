@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include <retire_queue.h>
 #include <vk_types.h>
 
 #include "scene.h"
@@ -88,8 +89,7 @@ private:
         bool generateMips{false};
     };
 
-    struct RetireEntry {
-        uint64_t value;
+    struct UsedStaging {
         AllocatedBuffer buffer;
         size_t bytes;
     };
@@ -104,9 +104,11 @@ private:
     void releaseStaging(size_t bytes);
 
     // Main side.
-    void onImported(ParseResult& result);
+    // Returns false when the texture slots it needs are released but the GPU still uses them: try again next frame.
+    bool onImported(ParseResult& result);
 
     VulkanEngine* engine{nullptr};
+    int whiteTexture{-1};  // slot for materials without a color or metal-rough texture
     std::unique_ptr<tf::Executor> executor;
     std::atomic<bool> stopping{false};
 
@@ -120,5 +122,5 @@ private:
 
     uint64_t nextJobId{1};
     std::unordered_map<uint64_t, std::unique_ptr<LoadJob>> jobs;
-    std::deque<RetireEntry> retireList;
+    RetireQueue<UsedStaging> usedStaging;
 };

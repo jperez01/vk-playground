@@ -135,6 +135,18 @@ std::vector<SceneLight> generateEmissiveLights(const Model& model, const SceneIm
 
 }  // namespace
 
+std::set<std::pair<int, SamplerDesc>> sampledTextures(const SceneImport& import) {
+    std::set<std::pair<int, SamplerDesc>> used;
+    for (const MaterialImport& material : import.materials) {
+        for (const MaterialTexture* texture :
+             {&material.colorTexture, &material.metalRoughTexture, &material.normalTexture, &material.emissiveTexture,
+              &material.metallicTexture, &material.roughnessTexture, &material.aoTexture}) {
+            if (texture->index >= 0) used.emplace(texture->index, texture->sampler);
+        }
+    }
+    return used;
+}
+
 std::optional<SceneImport> importModel(const std::string& filePath) {
     Model model(filePath);
     if (!model.loaded) return std::nullopt;

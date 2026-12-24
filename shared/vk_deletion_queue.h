@@ -3,11 +3,12 @@
 #pragma once
 
 #include <cstdint>
-#include <deque>
 #include <mutex>
 
 #include <vulkan/vulkan.h>
 #include <vk_mem_alloc.h>
+
+#include "retire_queue.h"
 
 // Destroys GPU objects once the GPU has finished every submit that could still use them.
 class DeletionQueue {
@@ -24,7 +25,6 @@ public:
 
 private:
     struct Entry {
-        uint64_t retireValue;
         VkBuffer buffer;
         VkImage image;
         VkImageView view;
@@ -33,7 +33,7 @@ private:
 
     void destroy(const Entry& entry, VkDevice device, VmaAllocator allocator);
 
-    std::deque<Entry> entries;
+    RetireQueue<Entry> entries;
     uint64_t pendingValue{1};
     std::mutex mutex;
 };
