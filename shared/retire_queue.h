@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <optional>
@@ -19,6 +20,9 @@ public:
         entries.pop_front();
         return item;
     }
+
+    size_t size() const { return entries.size(); }
+    void clear() { entries.clear(); }
 
 private:
     struct Entry {

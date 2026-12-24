@@ -251,8 +251,7 @@ bool VulkanEngine::beginFrame(uint32_t& swapchainImageIndex) {
     const uint32_t slot = getCurrentFrameSlot();
     gpuProfiler.collect(device, slot);
 
-    uint64_t completedValue = 0;
-    VK_CHECK(vkGetSemaphoreCounterValue(device, timelineSemaphore, &completedValue));
+    const uint64_t completedValue = completedTimelineValue();
     deletionQueue.collect(device, allocator, completedValue);
     applyPendingTextureWrites(slot);
     assetStreamer.retire(completedValue);
@@ -1522,10 +1521,14 @@ int VulkanEngine::addGlobalTexture(VkImageView view, VkSampler sampler) {
     return index;
 }
 
+uint64_t VulkanEngine::completedTimelineValue() const {
+    uint64_t value = 0;
+    VK_CHECK(vkGetSemaphoreCounterValue(device, timelineSemaphore, &value));
+    return value;
+}
+
 int VulkanEngine::reserveGlobalTexture(VkImageView placeholder, VkSampler sampler) {
-    uint64_t completedValue = 0;
-    VK_CHECK(vkGetSemaphoreCounterValue(device, timelineSemaphore, &completedValue));
-    const std::optional<int> slot = textureSlots.reserve(completedValue);
+    const std::optional<int> slot = textureSlots.reserve(completedTimelineValue());
     if (!slot) {
         fmt::println("Global texture array is full ({} slots)", MAX_GLOBAL_TEXTURES);
         abort();

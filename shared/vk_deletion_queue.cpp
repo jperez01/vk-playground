@@ -1,6 +1,8 @@
 #include "vk_deletion_queue.h"
 
 #include <cassert>
+#include <cstdint>
+#include <optional>
 
 namespace {
 DeletionQueue* activeQueue = nullptr;
@@ -8,12 +10,12 @@ DeletionQueue* activeQueue = nullptr;
 
 void DeletionQueue::pushBuffer(VkBuffer buffer, VmaAllocation allocation) {
     std::lock_guard lock(mutex);
-    entries.push_back({pendingValue, buffer, VK_NULL_HANDLE, VK_NULL_HANDLE, allocation});
+    entries.push(pendingValue, {buffer, VK_NULL_HANDLE, VK_NULL_HANDLE, allocation});
 }
 
 void DeletionQueue::pushImage(VkImage image, VkImageView view, VmaAllocation allocation) {
     std::lock_guard lock(mutex);
-    entries.push_back({pendingValue, VK_NULL_HANDLE, image, view, allocation});
+    entries.push(pendingValue, {VK_NULL_HANDLE, image, view, allocation});
 }
 
 void DeletionQueue::setPendingValue(uint64_t value) {
@@ -23,19 +25,12 @@ void DeletionQueue::setPendingValue(uint64_t value) {
 
 void DeletionQueue::collect(VkDevice device, VmaAllocator allocator, uint64_t completedValue) {
     std::lock_guard lock(mutex);
-    while (!entries.empty() && entries.front().retireValue <= completedValue) {
-        destroy(entries.front(), device, allocator);
-        entries.pop_front();
+    while (const std::optional<Entry> entry = entries.pop(completedValue)) {
+        destroy(*entry, device, allocator);
     }
 }
 
-void DeletionQueue::flushAll(VkDevice device, VmaAllocator allocator) {
-    std::lock_guard lock(mutex);
-    for (const Entry& entry : entries) {
-        destroy(entry, device, allocator);
-    }
-    entries.clear();
-}
+void DeletionQueue::flushAll(VkDevice device, VmaAllocator allocator) { collect(device, allocator, UINT64_MAX); }
 
 void DeletionQueue::destroy(const Entry& entry, VkDevice device, VmaAllocator allocator) {
     if (entry.view != VK_NULL_HANDLE) {

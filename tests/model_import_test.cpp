@@ -211,6 +211,32 @@ TEST_CASE("import: textures load once, with the right color space and one sample
     CHECK(standard.colorTexture.sampler == SamplerDesc{});
 }
 
+TEST_CASE("import: each texture and sampler pair counts once, whichever material input uses it") {
+    SamplerDesc clamped;
+    clamped.addressU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+
+    SceneImport scene;
+    CHECK(sampledTextures(scene).empty());
+
+    MaterialImport first;
+    first.colorTexture.index = 0;
+    first.metalRoughTexture.index = 1;
+    first.normalTexture.index = 2;
+    first.emissiveTexture.index = 3;
+    first.metallicTexture.index = 4;
+    first.roughnessTexture.index = 5;
+    first.aoTexture.index = 6;
+    MaterialImport second;
+    second.colorTexture.index = 0;  // same texture and sampler as `first`
+    second.normalTexture = {2, clamped};
+    scene.materials = {first, second};
+
+    const auto textures = sampledTextures(scene);
+    CHECK(textures.size() == 8);
+    for (int i = 0; i < 7; i++) CHECK(textures.contains({i, SamplerDesc{}}));
+    CHECK(textures.contains({2, clamped}));
+}
+
 TEST_CASE("import: an emissive surface becomes a light at its center") {
     const SceneImport scene = import(R"("scenes":[{"nodes":[0]}],
         "nodes":[{"name":"sign","translation":[10,0,0],"mesh":0}],

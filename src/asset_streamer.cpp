@@ -49,6 +49,7 @@ AssetStreamer::~AssetStreamer() { shutdown(); }
 
 void AssetStreamer::init(VulkanEngine* owner) {
     engine = owner;
+    whiteTexture = engine->addGlobalTexture(engine->whiteImage.imageView, engine->defaultSamplerLinear);
     unsigned int hardware = std::thread::hardware_concurrency();
     if (hardware == 0) hardware = 4;
     const unsigned int workers = std::clamp(hardware - 1, 2u, 8u);
@@ -73,7 +74,7 @@ void AssetStreamer::shutdown() {
         parseResults.clear();
         textureResults.clear();
     }
-    retireList.clear();
+    usedStaging.clear();
     jobs.clear();
 }
 
@@ -283,17 +284,32 @@ AssetStreamer::DecodeStatus AssetStreamer::decodeTexture(const TextureRequest& r
 // Main thread
 // ---------------------------------------------------------------------------------------------------------------------
 
-void AssetStreamer::onImported(ParseResult& result) {
+bool AssetStreamer::onImported(ParseResult& result) {
     auto found = jobs.find(result.jobId);
-    if (found == jobs.end()) return;
+    if (found == jobs.end()) return true;
     LoadJob& job = *found->second;
 
     if (!result.import) {
         fmt::println("Failed to load model {}", job.key);
         jobs.erase(found);
-        return;
+        return true;
     }
     SceneImport& import = *result.import;
+
+    // Check for every slot before reserving any, so a load that does not fit leaves nothing behind.
+    const auto sampled = sampledTextures(import);
+    switch (engine->textureSlots.room(static_cast<int>(sampled.size()), engine->completedTimelineValue())) {
+        case TextureSlotPool::Room::Now:
+            break;
+        case TextureSlotPool::Room::Later:
+            return false;
+        case TextureSlotPool::Room::Never:
+            fmt::println("Cannot load {}: it needs {} texture slots, more than are free (limit {})", job.key,
+                         sampled.size(), MAX_GLOBAL_TEXTURES);
+            releaseStaging(result.vertexBytes + result.indexBytes);
+            jobs.erase(found);
+            return true;
+    }
 
     auto scene = std::make_shared<LoadedScene>();
     scene->owner = engine;
@@ -316,37 +332,36 @@ void AssetStreamer::onImported(ParseResult& result) {
     }
     job.textureSlots.resize(import.textures.size());
 
-    // One slot per image and sampler: materials may sample the same image differently.
     std::map<std::pair<int, SamplerDesc>, int> slotForTexture;
-    auto slotFor = [&](const MaterialTexture& texture) {
-        const int textureIndex = texture.index;
-        const auto [entry, added] = slotForTexture.try_emplace({textureIndex, texture.sampler}, -1);
-        int& slot = entry->second;
-        if (added) {
-            const VkSampler sampler = engine->materialSampler(texture.sampler);
-            VkImageView placeholder = engine->greyImage.imageView;
-            switch (import.textures[textureIndex].role) {
-                case TextureRole::Color:
-                    placeholder = engine->greyImage.imageView;
-                    break;
-                case TextureRole::MetalRough:
-                    placeholder = engine->neutralOrmImage.imageView;
-                    break;
-                case TextureRole::Normal:
-                    placeholder = engine->flatNormalImage.imageView;
-                    break;
-                case TextureRole::Emissive:
-                    placeholder = engine->blackImage.imageView;
-                    break;
-                case TextureRole::Scalar:
-                    placeholder = engine->whiteImage.imageView;
-                    break;
-            }
-            slot = engine->reserveGlobalTexture(placeholder, sampler);
-            job.textureSlots[textureIndex].push_back({slot, sampler});
-            scene->textureSlots.push_back(slot);
+    for (const auto& texture : sampled) {
+        const auto& [textureIndex, samplerDesc] = texture;
+        const VkSampler sampler = engine->materialSampler(samplerDesc);
+        VkImageView placeholder = engine->greyImage.imageView;
+        switch (import.textures[textureIndex].role) {
+            case TextureRole::Color:
+                placeholder = engine->greyImage.imageView;
+                break;
+            case TextureRole::MetalRough:
+                placeholder = engine->neutralOrmImage.imageView;
+                break;
+            case TextureRole::Normal:
+                placeholder = engine->flatNormalImage.imageView;
+                break;
+            case TextureRole::Emissive:
+                placeholder = engine->blackImage.imageView;
+                break;
+            case TextureRole::Scalar:
+                placeholder = engine->whiteImage.imageView;
+                break;
         }
-        return slot;
+        const int slot = engine->reserveGlobalTexture(placeholder, sampler);
+        slotForTexture.emplace(texture, slot);
+        job.textureSlots[textureIndex].push_back({slot, sampler});
+        scene->textureSlots.push_back(slot);
+    }
+    // `missing` when the material has no such texture.
+    const auto slotFor = [&](const MaterialTexture& texture, int missing) {
+        return texture.index >= 0 ? slotForTexture.at({texture.index, texture.sampler}) : missing;
     };
 
     std::vector<std::shared_ptr<GLTFMaterial>> materials;
@@ -354,19 +369,13 @@ void AssetStreamer::onImported(ParseResult& result) {
     for (size_t i = 0; i < materialCount; i++) {
         const MaterialImport& material = import.materials[i];
         GPUGLTFMaterial constants = material.constants;
-        constants.colorTexID =
-            material.colorTexture.index >= 0
-                ? slotFor(material.colorTexture)
-                : engine->addGlobalTexture(engine->whiteImage.imageView, engine->defaultSamplerLinear);
-        constants.metalRoughTexID =
-            material.metalRoughTexture.index >= 0
-                ? slotFor(material.metalRoughTexture)
-                : engine->addGlobalTexture(engine->whiteImage.imageView, engine->defaultSamplerLinear);
-        constants.normalTexID = material.normalTexture.index >= 0 ? slotFor(material.normalTexture) : -1;
-        constants.emissiveTexID = material.emissiveTexture.index >= 0 ? slotFor(material.emissiveTexture) : -1;
-        constants.metallicTexID = material.metallicTexture.index >= 0 ? slotFor(material.metallicTexture) : -1;
-        constants.roughnessTexID = material.roughnessTexture.index >= 0 ? slotFor(material.roughnessTexture) : -1;
-        constants.aoTexID = material.aoTexture.index >= 0 ? slotFor(material.aoTexture) : -1;
+        constants.colorTexID = slotFor(material.colorTexture, whiteTexture);
+        constants.metalRoughTexID = slotFor(material.metalRoughTexture, whiteTexture);
+        constants.normalTexID = slotFor(material.normalTexture, -1);
+        constants.emissiveTexID = slotFor(material.emissiveTexture, -1);
+        constants.metallicTexID = slotFor(material.metallicTexture, -1);
+        constants.roughnessTexID = slotFor(material.roughnessTexture, -1);
+        constants.aoTexID = slotFor(material.aoTexture, -1);
         constantsOut[i] = constants;
 
         auto newMat = std::make_shared<GLTFMaterial>();
@@ -444,6 +453,7 @@ void AssetStreamer::onImported(ParseResult& result) {
         const uint64_t jobId = result.jobId;
         executor->silent_async([this, jobId, i, request] { runTexture(jobId, static_cast<uint32_t>(i), *request); });
     }
+    return true;
 }
 
 void AssetStreamer::update() {
@@ -453,7 +463,10 @@ void AssetStreamer::update() {
         imported.swap(parseResults);
     }
     for (ParseResult& result : imported) {
-        onImported(result);
+        if (!onImported(result)) {
+            std::lock_guard lock(resultMutex);
+            parseResults.push_back(std::move(result));
+        }
     }
 
     for (auto& [id, job] : jobs) {
@@ -477,10 +490,8 @@ void AssetStreamer::update() {
 }
 
 void AssetStreamer::retire(uint64_t completedTimelineValue) {
-    while (!retireList.empty() && retireList.front().value <= completedTimelineValue) {
-        const size_t bytes = retireList.front().bytes;
-        retireList.pop_front();
-        releaseStaging(bytes);
+    while (const std::optional<UsedStaging> staging = usedStaging.pop(completedTimelineValue)) {
+        releaseStaging(staging->bytes);
     }
 }
 
@@ -517,7 +528,7 @@ void AssetStreamer::recordUploads(VkCommandBuffer cmd) {
                               VK_ACCESS_2_INDEX_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
 
         if (end == total) {
-            retireList.push_back({retireValue, std::move(job.geometryStaging), total});
+            usedStaging.push(retireValue, {std::move(job.geometryStaging), total});
             job.geometryRecorded = true;
         }
     }
@@ -556,7 +567,7 @@ void AssetStreamer::recordUploads(VkCommandBuffer cmd) {
                 engine->retargetGlobalTexture(slot, view, sampler);
             }
             job.scene->images[result.key] = std::move(image);
-            retireList.push_back({retireValue, std::move(result.staging), result.stagingBytes});
+            usedStaging.push(retireValue, {std::move(result.staging), result.stagingBytes});
             recorded += result.stagingBytes;
         } else if (job.textureRoles[result.textureIndex] == TextureRole::Color) {
             for (const auto& [slot, sampler] : job.textureSlots[result.textureIndex]) {
